@@ -494,17 +494,39 @@ impl NativeLibrary {
 /// 4. System library paths (`/usr/local/lib`, `/usr/lib`)
 pub(crate) fn find_library_path() -> Result<PathBuf> {
     // Check environment variable override
-    if let Ok(path) = std::env::var("ONEPASSWORD_LIB_PATH") {
-        let path = PathBuf::from(path);
-        if path.exists() {
-            return Ok(path);
+    if let Ok(path_str) = std::env::var("ONEPASSWORD_LIB_PATH") {
+        let path = PathBuf::from(&path_str);
+        if !path.exists() {
+            return Err(Error::LibraryLoadError {
+                message: format!(
+                    "ONEPASSWORD_LIB_PATH points to non-existent file: {}",
+                    path.display()
+                ),
+            });
         }
-        return Err(Error::LibraryLoadError {
-            message: format!(
-                "ONEPASSWORD_LIB_PATH points to non-existent file: {}",
-                path.display()
-            ),
-        });
+
+        // Canonicalize to prevent path traversal attacks (CWE-22)
+        // This resolves symlinks and ".." sequences
+        let canonical = path.canonicalize().map_err(|e| Error::LibraryLoadError {
+            message: format!("failed to canonicalize ONEPASSWORD_LIB_PATH: {e}"),
+        })?;
+
+        // Verify filename matches expected library name to prevent loading arbitrary libraries
+        let expected_name = library_filename();
+        let actual_name = canonical
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+
+        if actual_name != expected_name {
+            return Err(Error::LibraryLoadError {
+                message: format!(
+                    "ONEPASSWORD_LIB_PATH must point to '{expected_name}', got '{actual_name}'"
+                ),
+            });
+        }
+
+        return Ok(canonical);
     }
 
     let lib_name = library_filename();

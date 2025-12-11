@@ -490,15 +490,64 @@ mod tests {
     }
 
     #[test]
-    fn test_from_token_creates_builder() {
-        let builder = OnePassword::from_token("test-token");
-        // Just verify it doesn't panic - we can't inspect the token
-        let _ = builder.integration("test", "1.0");
+    fn test_from_token_rejects_invalid_token() {
+        // Missing ops_ prefix
+        let result = OnePassword::from_token("test-token");
+        assert!(matches!(result, Err(Error::InvalidToken)));
+    }
+
+    #[test]
+    fn test_from_token_rejects_invalid_prefix() {
+        // Wrong prefix
+        let result = OnePassword::from_token("opp_test");
+        assert!(matches!(result, Err(Error::InvalidToken)));
+    }
+
+    #[test]
+    fn test_from_token_rejects_invalid_base64() {
+        // Valid prefix but invalid base64
+        let result = OnePassword::from_token("ops_not-valid-base64!!!");
+        assert!(matches!(result, Err(Error::InvalidToken)));
+    }
+
+    #[test]
+    fn test_from_token_rejects_invalid_json() {
+        // Valid prefix and base64, but not JSON
+        // "hello world" in URL-safe base64 without padding
+        let result = OnePassword::from_token("ops_aGVsbG8gd29ybGQ");
+        assert!(matches!(result, Err(Error::InvalidToken)));
+    }
+
+    #[test]
+    fn test_from_token_rejects_missing_fields() {
+        // Valid JSON but missing required fields
+        // {"foo": "bar"} in URL-safe base64 without padding
+        let result = OnePassword::from_token("ops_eyJmb28iOiAiYmFyIn0");
+        assert!(matches!(result, Err(Error::InvalidToken)));
+    }
+
+    #[test]
+    fn test_from_token_accepts_valid_format() {
+        // Valid format with all required fields
+        // {"signInAddress":"example.com","email":"test@test.com","deviceUuid":"123"}
+        let valid_payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+            r#"{"signInAddress":"example.com","email":"test@test.com","deviceUuid":"123"}"#
+        );
+        let token = format!("ops_{valid_payload}");
+        let result = OnePassword::from_token(&token);
+        assert!(result.is_ok());
     }
 
     #[test]
     fn test_builder_integration_chaining() {
-        let builder = OnePassword::from_token("test-token")
+        // Use a valid token format for testing builder functionality
+        let valid_payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+            r#"{"signInAddress":"example.com","email":"test@test.com","deviceUuid":"123"}"#
+        );
+        let token = format!("ops_{valid_payload}");
+
+        let builder = OnePassword::from_token(&token)
+            .expect("valid token should be accepted")
             .integration("my-app", "2.0.0");
 
         // Verify chaining works

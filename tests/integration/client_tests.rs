@@ -48,14 +48,24 @@ fn test_from_env_returns_error_when_empty_token() {
 }
 
 #[test]
-fn test_from_token_creates_builder() {
-    let _builder = OnePassword::from_token("test-token");
-    // Just verify it doesn't panic
+fn test_from_token_rejects_invalid() {
+    // Invalid tokens should be rejected with InvalidToken error
+    let result = OnePassword::from_token("test-token");
+    assert!(matches!(result, Err(Error::InvalidToken)));
 }
 
 #[test]
 fn test_builder_integration_method() {
-    let builder = OnePassword::from_token("test-token").integration("test-app", "1.0.0");
+    // Use a valid token format for testing builder functionality
+    use base64::Engine;
+    let valid_payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+        r#"{"signInAddress":"example.com","email":"test@test.com","deviceUuid":"123"}"#
+    );
+    let token = format!("ops_{valid_payload}");
+
+    let builder = OnePassword::from_token(&token)
+        .expect("valid token format should be accepted")
+        .integration("test-app", "1.0.0");
     // Verify chaining works
     let _ = builder;
 }
@@ -74,24 +84,41 @@ async fn test_connect_with_valid_token() {
     assert!(result.is_ok(), "Failed to connect: {:?}", result.err());
 }
 
+#[test]
+fn test_invalid_token_rejected_at_parse_time() {
+    // Invalid tokens should be rejected immediately, not at connect time
+    let result = OnePassword::from_token("invalid-token-12345");
+    assert!(matches!(result, Err(Error::InvalidToken)));
+}
+
 #[tokio::test]
 #[ignore = "requires valid OP_SERVICE_ACCOUNT_TOKEN"]
-async fn test_connect_with_invalid_token() {
-    let result = OnePassword::from_token("invalid-token-12345")
+async fn test_connect_with_wrong_credentials() {
+    // This tests that a syntactically valid but incorrect token
+    // fails at connection time with an authentication error
+    use base64::Engine;
+    let fake_payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+        r#"{"signInAddress":"example.com","email":"test@test.com","deviceUuid":"123","secretKey":"fake","srpX":"fake"}"#
+    );
+    let fake_token = format!("ops_{fake_payload}");
+
+    let result = OnePassword::from_token(&fake_token)
+        .expect("valid format should be accepted")
         .integration("integration-test", "0.1.0")
         .connect()
         .await;
 
-    assert!(result.is_err(), "Should fail with invalid token");
+    assert!(result.is_err(), "Should fail with wrong credentials");
 
     if let Err(e) = result {
-        // Should be an authentication error
+        // Should be an authentication or SDK error
         let error_str = format!("{:?}", e);
         assert!(
             error_str.contains("Authentication")
                 || error_str.contains("auth")
+                || error_str.contains("Sdk")
                 || error_str.contains("invalid"),
-            "Expected auth error, got: {}",
+            "Expected auth/sdk error, got: {}",
             error_str
         );
     }
