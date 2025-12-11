@@ -1,7 +1,8 @@
 //! Build script for corteq-onepassword.
 //!
 //! This script handles downloading and extracting the 1Password SDK native library
-//! from PyPI at build time.
+//! from PyPI at build time. SHA256 checksums are fetched dynamically from PyPI's
+//! JSON API to ensure integrity verification.
 
 use sha2::{Digest, Sha256};
 use std::env;
@@ -13,35 +14,37 @@ const SDK_VERSION: &str = "0.3.2";
 
 /// Platform-specific configuration for library download.
 struct PlatformConfig {
-    /// The wheel filename on PyPI.
-    wheel_name: &'static str,
-    /// SHA256 checksum of the wheel file.
-    wheel_sha256: &'static str,
+    /// Platform tag fragment to match in wheel filenames (e.g., "manylinux_2_32_x86_64").
+    platform_tag: &'static str,
     /// Output library filename.
     lib_name: &'static str,
+}
+
+/// Information about a wheel file from PyPI.
+struct WheelInfo {
+    /// Download URL for the wheel.
+    url: String,
+    /// SHA256 checksum from PyPI.
+    sha256: String,
 }
 
 /// Get platform configuration for the target.
 fn get_platform_config(target_os: &str, target_arch: &str) -> Option<PlatformConfig> {
     match (target_os, target_arch) {
         ("linux", "x86_64") => Some(PlatformConfig {
-            wheel_name: "onepassword_sdk-0.3.2-cp311-cp311-manylinux_2_32_x86_64.whl",
-            wheel_sha256: "PLACEHOLDER_LINUX_X86_64_SHA256",
+            platform_tag: "manylinux_2_32_x86_64",
             lib_name: "libop_uniffi_core.so",
         }),
         ("linux", "aarch64") => Some(PlatformConfig {
-            wheel_name: "onepassword_sdk-0.3.2-cp311-cp311-manylinux_2_32_aarch64.whl",
-            wheel_sha256: "5d51a73cc3ce1e1a47c95ae7f70223932babbc8cfe503371cbc1363e8a1cc732",
+            platform_tag: "manylinux_2_32_aarch64",
             lib_name: "libop_uniffi_core.so",
         }),
         ("macos", "x86_64") => Some(PlatformConfig {
-            wheel_name: "onepassword_sdk-0.3.2-cp311-cp311-macosx_10_12_x86_64.whl",
-            wheel_sha256: "PLACEHOLDER_MACOS_X86_64_SHA256",
+            platform_tag: "macosx_10_9_x86_64",
             lib_name: "libop_uniffi_core.dylib",
         }),
         ("macos", "aarch64") => Some(PlatformConfig {
-            wheel_name: "onepassword_sdk-0.3.2-cp311-cp311-macosx_11_0_arm64.whl",
-            wheel_sha256: "PLACEHOLDER_MACOS_AARCH64_SHA256",
+            platform_tag: "macosx_11_0_arm64",
             lib_name: "libop_uniffi_core.dylib",
         }),
         _ => None,
@@ -117,37 +120,23 @@ fn main() {
             println!("cargo:rustc-link-search=native={lib_dir_display}");
         }
         Err(e) => {
-            // For now, create a stub file so compilation can continue
-            // This allows the crate to compile even without the actual library
-            // (useful for documentation builds, etc.)
-            println!("cargo:warning=Failed to download library: {e}");
-            println!("cargo:warning=Creating stub library for compilation...");
-
-            // Create empty stub file
-            fs::write(&lib_path, b"STUB").expect("Failed to create stub file");
-            let lib_dir_display = lib_dir.display();
-            println!("cargo:rustc-link-search=native={lib_dir_display}");
+            panic!("Failed to download 1Password SDK library: {e}");
         }
     }
 }
 
 /// Download the wheel from PyPI and extract the native library.
 fn download_and_extract(config: &PlatformConfig, lib_dir: &Path) -> Result<(), String> {
-    let wheel_url = get_wheel_url(config)?;
-    println!("cargo:warning=Downloading from: {wheel_url}");
+    // Get wheel info (URL and SHA256) from PyPI
+    let wheel_info = get_wheel_info(config)?;
+    println!("cargo:warning=Downloading from: {}", wheel_info.url);
+    println!("cargo:warning=Expected SHA256: {}", wheel_info.sha256);
 
     // Download the wheel
-    let wheel_data = download_file(&wheel_url)?;
+    let wheel_data = download_file(&wheel_info.url)?;
 
-    // Verify SHA256 checksum (skip if placeholder)
-    if !config.wheel_sha256.starts_with("PLACEHOLDER") {
-        verify_checksum(&wheel_data, config.wheel_sha256)?;
-    } else {
-        println!("cargo:warning=Skipping checksum verification (placeholder checksum)");
-        // Calculate and print the actual checksum for future reference
-        let actual = calculate_sha256(&wheel_data);
-        println!("cargo:warning=Actual SHA256: {actual}");
-    }
+    // Verify SHA256 checksum from PyPI
+    verify_checksum(&wheel_data, &wheel_info.sha256)?;
 
     // Extract the library from the wheel (which is a ZIP file)
     extract_library_from_wheel(&wheel_data, lib_dir, config.lib_name)?;
@@ -155,8 +144,8 @@ fn download_and_extract(config: &PlatformConfig, lib_dir: &Path) -> Result<(), S
     Ok(())
 }
 
-/// Get the wheel URL from PyPI JSON API.
-fn get_wheel_url(config: &PlatformConfig) -> Result<String, String> {
+/// Get wheel download URL and SHA256 checksum from PyPI JSON API.
+fn get_wheel_info(config: &PlatformConfig) -> Result<WheelInfo, String> {
     let api_url = format!("https://pypi.org/pypi/onepassword-sdk/{SDK_VERSION}/json");
 
     let response = reqwest::blocking::get(&api_url)
@@ -171,58 +160,37 @@ fn get_wheel_url(config: &PlatformConfig) -> Result<String, String> {
         .json()
         .map_err(|e| format!("Failed to parse PyPI response: {e}"))?;
 
-    // Find the URL for our wheel
+    // Find the wheel matching our platform
     let urls = json["urls"]
         .as_array()
         .ok_or("No urls in PyPI response")?;
 
+    // Look for a wheel matching our platform tag
     for url_info in urls {
         let filename = url_info["filename"].as_str().unwrap_or("");
-        if filename == config.wheel_name {
-            return url_info["url"]
+
+        // Check if this wheel matches our platform
+        if filename.contains(config.platform_tag) && filename.ends_with(".whl") {
+            let url = url_info["url"]
                 .as_str()
-                .map(|s| s.to_string())
-                .ok_or_else(|| "No url field in wheel info".to_string());
+                .ok_or("No url field in wheel info")?
+                .to_string();
+
+            let sha256 = url_info["digests"]["sha256"]
+                .as_str()
+                .ok_or("No sha256 digest in wheel info")?
+                .to_string();
+
+            println!("cargo:warning=Found wheel: {filename}");
+
+            return Ok(WheelInfo { url, sha256 });
         }
     }
 
-    // If exact match not found, try to find a compatible wheel
-    // (e.g., cp311 wheel might work for cp312)
-    for url_info in urls {
-        let filename = url_info["filename"].as_str().unwrap_or("");
-        if filename.contains(&platform_tag_fragment(config)) {
-            println!("cargo:warning=Using compatible wheel: {filename}");
-            return url_info["url"]
-                .as_str()
-                .map(|s| s.to_string())
-                .ok_or_else(|| "No url field in wheel info".to_string());
-        }
-    }
-
-    let wheel_name = config.wheel_name;
     Err(format!(
-        "Could not find wheel {wheel_name} for SDK version {SDK_VERSION}"
+        "Could not find wheel for platform '{}' in SDK version {SDK_VERSION}",
+        config.platform_tag
     ))
-}
-
-/// Get the platform-specific part of the wheel name.
-fn platform_tag_fragment(config: &PlatformConfig) -> String {
-    // Extract the platform tag from the wheel name
-    // e.g., "manylinux_2_32_x86_64" from the wheel name
-    if config.wheel_name.contains("manylinux") {
-        if config.wheel_name.contains("x86_64") {
-            return "manylinux_2_32_x86_64".to_string();
-        } else if config.wheel_name.contains("aarch64") {
-            return "manylinux_2_32_aarch64".to_string();
-        }
-    } else if config.wheel_name.contains("macosx") {
-        if config.wheel_name.contains("arm64") {
-            return "macosx_11_0_arm64".to_string();
-        } else if config.wheel_name.contains("x86_64") {
-            return "macosx_10_12_x86_64".to_string();
-        }
-    }
-    config.wheel_name.to_string()
 }
 
 /// Download a file from a URL.
