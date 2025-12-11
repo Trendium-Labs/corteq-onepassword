@@ -58,20 +58,25 @@ fn validate_token(token: &str) -> Result<()> {
 ///
 /// # Examples
 ///
-/// ```ignore
+/// ```no_run
 /// use corteq_onepassword::OnePassword;
 ///
-/// // From environment variable
-/// let client = OnePassword::from_env()?
-///     .integration("my-app", "1.0.0")
-///     .connect()
-///     .await?;
+/// #[tokio::main]
+/// async fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     // From environment variable
+///     let client = OnePassword::from_env()?
+///         .integration("my-app", "1.0.0")
+///         .connect()
+///         .await?;
 ///
-/// // From explicit token
-/// let client = OnePassword::from_token("ops_...")
-///     .integration("my-app", "1.0.0")
-///     .connect()
-///     .await?;
+///     // From explicit token (use env var in production)
+///     let token = std::env::var("MY_TOKEN")?;
+///     let client = OnePassword::from_token(&token)?
+///         .integration("my-app", "1.0.0")
+///         .connect()
+///         .await?;
+///     Ok(())
+/// }
 /// ```
 pub struct OnePasswordBuilder {
     /// The service account token (wrapped for security).
@@ -103,11 +108,17 @@ impl OnePasswordBuilder {
     ///
     /// # Examples
     ///
-    /// ```ignore
-    /// let client = OnePassword::from_env()?
-    ///     .integration("contact-guard", "2.1.0")
-    ///     .connect()
-    ///     .await?;
+    /// ```no_run
+    /// use corteq_onepassword::OnePassword;
+    ///
+    /// #[tokio::main]
+    /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let client = OnePassword::from_env()?
+    ///         .integration("contact-guard", "2.1.0")
+    ///         .connect()
+    ///         .await?;
+    ///     Ok(())
+    /// }
     /// ```
     pub fn integration(mut self, name: &str, version: &str) -> Self {
         self.integration_name = Some(name.to_string());
@@ -129,10 +140,16 @@ impl OnePasswordBuilder {
     ///
     /// # Examples
     ///
-    /// ```ignore
-    /// let client = OnePassword::from_env()?
-    ///     .connect()
-    ///     .await?;
+    /// ```no_run
+    /// use corteq_onepassword::OnePassword;
+    ///
+    /// #[tokio::main]
+    /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let client = OnePassword::from_env()?
+    ///         .connect()
+    ///         .await?;
+    ///     Ok(())
+    /// }
     /// ```
     pub async fn connect(self) -> Result<OnePassword> {
         let integration_name = self
@@ -174,9 +191,14 @@ impl OnePasswordBuilder {
     ///
     /// # Examples
     ///
-    /// ```ignore
-    /// let client = OnePassword::from_env()?
-    ///     .connect_blocking()?;
+    /// ```no_run
+    /// use corteq_onepassword::OnePassword;
+    ///
+    /// fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let client = OnePassword::from_env()?
+    ///         .connect_blocking()?;
+    ///     Ok(())
+    /// }
     /// ```
     #[cfg(feature = "blocking")]
     pub fn connect_blocking(self) -> Result<OnePassword> {
@@ -202,9 +224,9 @@ impl OnePasswordBuilder {
 ///
 /// # Examples
 ///
-/// ```ignore
+/// ```no_run
 /// use std::sync::Arc;
-/// use corteq_onepassword::{OnePassword, ExposeSecret};
+/// use corteq_onepassword::OnePassword;
 ///
 /// #[tokio::main]
 /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -246,11 +268,17 @@ impl OnePassword {
     ///
     /// # Examples
     ///
-    /// ```ignore
+    /// ```no_run
+    /// use corteq_onepassword::OnePassword;
+    ///
     /// // Set OP_SERVICE_ACCOUNT_TOKEN in your environment
-    /// let client = OnePassword::from_env()?
-    ///     .connect()
-    ///     .await?;
+    /// #[tokio::main]
+    /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let client = OnePassword::from_env()?
+    ///         .connect()
+    ///         .await?;
+    ///     Ok(())
+    /// }
     /// ```
     pub fn from_env() -> Result<OnePasswordBuilder> {
         let token = std::env::var("OP_SERVICE_ACCOUNT_TOKEN").map_err(|_| Error::MissingAuthToken)?;
@@ -282,11 +310,17 @@ impl OnePassword {
     ///
     /// # Examples
     ///
-    /// ```ignore
-    /// let token = std::env::var("CUSTOM_TOKEN_VAR")?;
-    /// let client = OnePassword::from_token(&token)?
-    ///     .connect()
-    ///     .await?;
+    /// ```no_run
+    /// use corteq_onepassword::OnePassword;
+    ///
+    /// #[tokio::main]
+    /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let token = std::env::var("CUSTOM_TOKEN_VAR")?;
+    ///     let client = OnePassword::from_token(&token)?
+    ///         .connect()
+    ///         .await?;
+    ///     Ok(())
+    /// }
     /// ```
     pub fn from_token(token: impl Into<String>) -> Result<OnePasswordBuilder> {
         let token = token.into();
@@ -318,13 +352,17 @@ impl OnePassword {
     ///
     /// # Examples
     ///
-    /// ```ignore
+    /// ```no_run
     /// use corteq_onepassword::{OnePassword, ExposeSecret};
     ///
-    /// let client = OnePassword::from_env()?.connect().await?;
+    /// #[tokio::main]
+    /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let client = OnePassword::from_env()?.connect().await?;
     ///
-    /// let api_key = client.secret("op://prod/stripe/api-key").await?;
-    /// println!("API key length: {}", api_key.expose_secret().len());
+    ///     let api_key = client.secret("op://prod/stripe/api-key").await?;
+    ///     println!("API key length: {}", api_key.expose_secret().len());
+    ///     Ok(())
+    /// }
     /// ```
     pub async fn secret(&self, reference: &str) -> Result<SecretString> {
         // Validate reference format first
@@ -364,16 +402,24 @@ impl OnePassword {
     ///
     /// # Examples
     ///
-    /// ```ignore
-    /// let secrets = client.secrets(&[
-    ///     "op://prod/database/host",
-    ///     "op://prod/database/username",
-    ///     "op://prod/database/password",
-    /// ]).await?;
+    /// ```no_run
+    /// use corteq_onepassword::{OnePassword, ExposeSecret};
     ///
-    /// let host = secrets[0].expose_secret();
-    /// let user = secrets[1].expose_secret();
-    /// let pass = secrets[2].expose_secret();
+    /// #[tokio::main]
+    /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let client = OnePassword::from_env()?.connect().await?;
+    ///
+    ///     let secrets = client.secrets(&[
+    ///         "op://prod/database/host",
+    ///         "op://prod/database/username",
+    ///         "op://prod/database/password",
+    ///     ]).await?;
+    ///
+    ///     let host = secrets[0].expose_secret();
+    ///     let user = secrets[1].expose_secret();
+    ///     let pass = secrets[2].expose_secret();
+    ///     Ok(())
+    /// }
     /// ```
     pub async fn secrets(&self, references: &[&str]) -> Result<Vec<SecretString>> {
         // Validate all references first
@@ -412,16 +458,24 @@ impl OnePassword {
     ///
     /// # Examples
     ///
-    /// ```ignore
-    /// let secrets = client.secrets_named(&[
-    ///     ("db_host", "op://prod/database/host"),
-    ///     ("db_user", "op://prod/database/username"),
-    ///     ("db_pass", "op://prod/database/password"),
-    /// ]).await?;
+    /// ```no_run
+    /// use corteq_onepassword::{OnePassword, ExposeSecret};
     ///
-    /// let host = secrets.get("db_host").expect("db_host not found").expose_secret();
-    /// let user = secrets.get("db_user").expect("db_user not found").expose_secret();
-    /// let pass = secrets.get("db_pass").expect("db_pass not found").expose_secret();
+    /// #[tokio::main]
+    /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let client = OnePassword::from_env()?.connect().await?;
+    ///
+    ///     let secrets = client.secrets_named(&[
+    ///         ("db_host", "op://prod/database/host"),
+    ///         ("db_user", "op://prod/database/username"),
+    ///         ("db_pass", "op://prod/database/password"),
+    ///     ]).await?;
+    ///
+    ///     let host = secrets.get("db_host").expect("db_host not found").expose_secret();
+    ///     let user = secrets.get("db_user").expect("db_user not found").expose_secret();
+    ///     let pass = secrets.get("db_pass").expect("db_pass not found").expose_secret();
+    ///     Ok(())
+    /// }
     /// ```
     pub async fn secrets_named(&self, mappings: &[(&str, &str)]) -> Result<SecretMap> {
         let references: Vec<&str> = mappings.iter().map(|(_, r)| *r).collect();

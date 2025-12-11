@@ -1,6 +1,6 @@
 # corteq-onepassword
 
-Secure 1Password SDK wrapper for Rust applications. Provides a safe, ergonomic interface to 1Password secrets using FFI bindings to the official 1Password SDK Core library.
+This is a 1Password SDK wrapper for Rust applications. Providing a safe interface to 1Password secrets using FFI bindings for the official 1Password SDK Core library.
 
 ## Features
 
@@ -19,7 +19,7 @@ use corteq_onepassword::{OnePassword, ExposeSecret};
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Create client from OP_SERVICE_ACCOUNT_TOKEN environment variable
     let client = OnePassword::from_env()?
-        .integration("my-app", "1.0.0")
+        .integration("my-app", "1.0.0") // Name of your app for audit purposes on 1password side
         .connect()
         .await?;
 
@@ -56,7 +56,7 @@ export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
 let client = OnePassword::from_env()?.connect().await?;
 ```
 
-### Explicit Token
+### Explicit Token (Not recommended for production use!)
 
 ```rust
 let client = OnePassword::from_token("ops_...")
@@ -70,6 +70,8 @@ Secrets are referenced using the `op://vault/item/field` format:
 
 - `op://Production/Database/password` - Simple reference
 - `op://Production/Database/admin/password` - Section-scoped reference
+
+See https://developer.1password.com/docs/cli/secret-reference-syntax/
 
 ## API
 
@@ -135,13 +137,13 @@ corteq-onepassword = { version = "0.1", features = ["blocking"] }
 
 ## Platform Support
 
-| Platform | Architecture | Status |
-|----------|--------------|--------|
-| Linux    | x86_64       | ✅ Supported |
-| Linux    | aarch64      | ✅ Supported |
-| macOS    | x86_64       | ✅ Supported |
-| macOS    | aarch64      | ✅ Supported |
-| Windows  | -            | ❌ Not supported |
+| Platform | Architecture | Status                  |
+| -------- | ------------ | ----------------------- |
+| Linux    | x86_64       | ✅ Supported            |
+| Linux    | aarch64      | ✅ Supported            |
+| macOS    | x86_64       | ✅ Supported            |
+| macOS    | aarch64      | ✅ Supported            |
+| Windows  | -            | ❌ Not supported        |
 | Alpine   | -            | ❌ Not supported (musl) |
 
 ## Build Process
@@ -171,6 +173,7 @@ git lfs pull  # Download the actual library files
 ```
 
 **Why bundle libraries?**
+
 - **crates.io size limit**: crates.io enforces a 10MB limit per crate, so we can't include libraries there
 - **Offline builds**: No network access required when using bundled libraries
 - **Build reproducibility**: Known library versions with verified checksums
@@ -197,6 +200,7 @@ If bundled libraries are not found, the build script downloads from PyPI:
 ### Network Requirements
 
 When downloading from PyPI, network access is required to:
+
 - `pypi.org` - Package metadata and checksums
 - `files.pythonhosted.org` - Library downloads
 
@@ -238,4 +242,4 @@ match client.secret("op://vault/item/field").await {
 
 ## License
 
-MIT OR Apache-2.0
+MIT

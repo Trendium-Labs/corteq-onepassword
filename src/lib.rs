@@ -15,7 +15,7 @@
 //!
 //! ## Quick Start
 //!
-//! ```ignore
+//! ```no_run
 //! use corteq_onepassword::{OnePassword, ExposeSecret};
 //!
 //! #[tokio::main]
@@ -51,18 +51,31 @@
 //!
 //! Then use [`OnePassword::from_env()`]:
 //!
-//! ```ignore
-//! let client = OnePassword::from_env()?.connect().await?;
+//! ```no_run
+//! use corteq_onepassword::OnePassword;
+//!
+//! #[tokio::main]
+//! async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let client = OnePassword::from_env()?.connect().await?;
+//!     Ok(())
+//! }
 //! ```
 //!
 //! ### Explicit Token
 //!
 //! For testing or special deployments, use [`OnePassword::from_token()`]:
 //!
-//! ```ignore
-//! let client = OnePassword::from_token("ops_...")
-//!     .connect()
-//!     .await?;
+//! ```no_run
+//! use corteq_onepassword::OnePassword;
+//!
+//! #[tokio::main]
+//! async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let token = std::env::var("MY_TOKEN")?;
+//!     let client = OnePassword::from_token(&token)?
+//!         .connect()
+//!         .await?;
+//!     Ok(())
+//! }
 //! ```
 //!
 //! ## Secret References
@@ -76,40 +89,53 @@
 //!
 //! Resolve multiple secrets efficiently:
 //!
-//! ```ignore
-//! // Batch resolution (returns Vec)
-//! let secrets = client.secrets(&[
-//!     "op://prod/db/host",
-//!     "op://prod/db/user",
-//!     "op://prod/db/pass",
-//! ]).await?;
+//! ```no_run
+//! use corteq_onepassword::{OnePassword, ExposeSecret};
 //!
-//! // Named resolution (returns SecretMap)
-//! let secrets = client.secrets_named(&[
-//!     ("host", "op://prod/db/host"),
-//!     ("user", "op://prod/db/user"),
-//!     ("pass", "op://prod/db/pass"),
-//! ]).await?;
+//! #[tokio::main]
+//! async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let client = OnePassword::from_env()?.connect().await?;
 //!
-//! let host = secrets.get("host").expect("host secret").expose_secret();
+//!     // Batch resolution (returns Vec)
+//!     let secrets = client.secrets(&[
+//!         "op://prod/db/host",
+//!         "op://prod/db/user",
+//!         "op://prod/db/pass",
+//!     ]).await?;
+//!
+//!     // Named resolution (returns SecretMap)
+//!     let secrets = client.secrets_named(&[
+//!         ("host", "op://prod/db/host"),
+//!         ("user", "op://prod/db/user"),
+//!         ("pass", "op://prod/db/pass"),
+//!     ]).await?;
+//!
+//!     let host = secrets.get("host").expect("host secret").expose_secret();
+//!     Ok(())
+//! }
 //! ```
 //!
 //! ## Sharing the Client
 //!
 //! The client is thread-safe and can be shared via `Arc`:
 //!
-//! ```ignore
+//! ```no_run
 //! use std::sync::Arc;
+//! use corteq_onepassword::OnePassword;
 //!
-//! let client = Arc::new(OnePassword::from_env()?.connect().await?);
+//! #[tokio::main]
+//! async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let client = Arc::new(OnePassword::from_env()?.connect().await?);
 //!
-//! let client1 = Arc::clone(&client);
-//! let client2 = Arc::clone(&client);
+//!     let client1 = Arc::clone(&client);
+//!     let client2 = Arc::clone(&client);
 //!
-//! tokio::join!(
-//!     async move { client1.secret("op://vault/item/field1").await },
-//!     async move { client2.secret("op://vault/item/field2").await },
-//! );
+//!     tokio::join!(
+//!         async move { client1.secret("op://vault/item/field1").await },
+//!         async move { client2.secret("op://vault/item/field2").await },
+//!     );
+//!     Ok(())
+//! }
 //! ```
 //!
 //! ## Feature Flags
