@@ -46,10 +46,11 @@ impl RustBuffer {
     ///
     /// The caller must ensure the buffer is valid and properly initialized.
     pub unsafe fn as_slice(&self) -> &[u8] {
-        if self.is_empty() || self.len < 0 {
+        // Bounds validation: reject invalid buffers to prevent out-of-bounds reads
+        if self.is_empty() || self.len < 0 || self.len > self.capacity {
             &[]
         } else {
-            // SAFETY: Caller guarantees the buffer is valid
+            // SAFETY: Caller guarantees the buffer is valid, and we've verified len <= capacity
             unsafe { std::slice::from_raw_parts(self.data, self.len as usize) }
         }
     }
@@ -124,6 +125,10 @@ impl RustCallStatus {
     /// This should only be called when `code != CALL_SUCCESS`, otherwise
     /// the error_buf contains uninitialized garbage.
     pub unsafe fn error_buf(&self) -> &RustBuffer {
+        debug_assert!(
+            self.code != CALL_SUCCESS,
+            "error_buf accessed on successful call - contains uninitialized data"
+        );
         // SAFETY: Caller guarantees code indicates an error, so error_buf is initialized
         unsafe { self.error_buf.assume_init_ref() }
     }
@@ -135,6 +140,10 @@ impl RustCallStatus {
     /// This should only be called when `code != CALL_SUCCESS`, otherwise
     /// the error_buf contains uninitialized garbage.
     pub unsafe fn take_error_buf(&mut self) -> RustBuffer {
+        debug_assert!(
+            self.code != CALL_SUCCESS,
+            "take_error_buf called on successful call - contains uninitialized data"
+        );
         // SAFETY: Caller guarantees code indicates an error, so error_buf is initialized
         let buf = unsafe { self.error_buf.assume_init_read() };
         self.error_buf = MaybeUninit::uninit();
