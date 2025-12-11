@@ -61,7 +61,7 @@ impl SdkClient {
         // init_client returns a String, but the SDK uses it as a number in invocations
         let client_id_str = library.init_client(&config_json)?;
         let client_id = client_id_str.parse::<u64>().map_err(|e| Error::SdkError {
-            message: format!("invalid client_id '{}': {}", client_id_str, e),
+            message: format!("invalid client_id '{client_id_str}': {e}"),
         })?;
 
         Ok(Self { client_id, library })
@@ -89,7 +89,7 @@ impl SdkClient {
 
         // The SDK returns the secret value directly as a JSON string
         let secret: String = serde_json::from_str(&response_json).map_err(|e| Error::SdkError {
-            message: format!("failed to parse secret response: {}", e),
+            message: format!("failed to parse secret response: {e}"),
         })?;
 
         Ok(SecretString::from(secret))
@@ -116,12 +116,6 @@ impl SdkClient {
             secrets.push(self.resolve_secret(reference)?);
         }
         Ok(secrets)
-    }
-
-    /// Get the client ID (for debugging purposes).
-    #[allow(dead_code)]
-    pub fn client_id(&self) -> u64 {
-        self.client_id
     }
 }
 

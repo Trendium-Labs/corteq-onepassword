@@ -15,7 +15,6 @@ use std::sync::Arc;
 const SYMBOL_INIT_CLIENT: &[u8] = b"uniffi_op_uniffi_core_fn_func_init_client\0";
 const SYMBOL_INVOKE_SYNC: &[u8] = b"uniffi_op_uniffi_core_fn_func_invoke_sync\0";
 const SYMBOL_RELEASE_CLIENT: &[u8] = b"uniffi_op_uniffi_core_fn_func_release_client\0";
-const SYMBOL_RUSTBUFFER_ALLOC: &[u8] = b"ffi_op_uniffi_core_rustbuffer_alloc\0";
 const SYMBOL_RUSTBUFFER_FREE: &[u8] = b"ffi_op_uniffi_core_rustbuffer_free\0";
 const SYMBOL_RUSTBUFFER_FROM_BYTES: &[u8] = b"ffi_op_uniffi_core_rustbuffer_from_bytes\0";
 
@@ -46,12 +45,6 @@ type InvokeSyncFn = unsafe extern "C" fn(
 /// Releases a client session by client_id (string serialized as RustBuffer).
 type ReleaseClientFn =
     unsafe extern "C" fn(client_id: RustBuffer, call_status: *mut RustCallStatus);
-
-/// Type alias for the rustbuffer_alloc FFI function.
-///
-/// Allocates a new RustBuffer with the specified size.
-type RustBufferAllocFn =
-    unsafe extern "C" fn(size: i32, call_status: *mut RustCallStatus) -> RustBuffer;
 
 /// Type alias for the rustbuffer_free FFI function.
 ///
@@ -107,11 +100,6 @@ pub(crate) struct NativeLibrary {
 
     /// Pointer to release_client function.
     release_client: ReleaseClientFn,
-
-    /// Pointer to rustbuffer_alloc function.
-    /// Currently unused but kept for potential future use.
-    #[allow(dead_code)]
-    rustbuffer_alloc: RustBufferAllocFn,
 
     /// Pointer to rustbuffer_free function.
     rustbuffer_free: RustBufferFreeFn,
@@ -181,16 +169,6 @@ impl NativeLibrary {
             *sym
         };
 
-        let rustbuffer_alloc: RustBufferAllocFn = unsafe {
-            let sym: Symbol<RustBufferAllocFn> =
-                library
-                    .get(SYMBOL_RUSTBUFFER_ALLOC)
-                    .map_err(|e| Error::LibraryLoadError {
-                        message: format!("failed to load rustbuffer_alloc: {e}"),
-                    })?;
-            *sym
-        };
-
         let rustbuffer_free: RustBufferFreeFn = unsafe {
             let sym: Symbol<RustBufferFreeFn> =
                 library
@@ -246,7 +224,6 @@ impl NativeLibrary {
             init_client,
             invoke_sync,
             release_client,
-            rustbuffer_alloc,
             rustbuffer_free,
             rustbuffer_from_bytes,
             future_poll_rust_buffer,

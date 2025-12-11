@@ -93,46 +93,14 @@ pub(crate) struct ResolveSecretParams {
     pub secret_reference: String,
 }
 
-/// Parameters for resolving multiple secrets in a batch.
-#[derive(Debug, Serialize)]
-#[allow(dead_code)]
-pub(crate) struct ResolveBatchParams {
-    pub secret_references: Vec<String>,
-}
-
-/// Parameters for getting an item.
-#[derive(Debug, Serialize)]
-#[allow(dead_code)]
-pub(crate) struct GetItemParams {
-    pub vault_id: String,
-    pub item_id: String,
-}
-
-/// Parameters for listing vaults.
-#[derive(Debug, Serialize)]
-#[allow(dead_code)]
-pub(crate) struct ListVaultsParams {}
-
 // ============================================================================
 // SDK method names
 // ============================================================================
 
 /// SDK method names as constants.
-///
-/// These are PascalCase method names used by the SDK internally.
-#[allow(dead_code)]
 pub(crate) mod methods {
     /// Resolve a single secret reference.
     pub const SECRETS_RESOLVE: &str = "SecretsResolve";
-
-    /// Get an item by ID.
-    pub const ITEMS_GET: &str = "ItemsGet";
-
-    /// Create a new item.
-    pub const ITEMS_CREATE: &str = "ItemsCreate";
-
-    /// List all vaults.
-    pub const VAULTS_LIST: &str = "VaultsList";
 }
 
 #[cfg(test)]
