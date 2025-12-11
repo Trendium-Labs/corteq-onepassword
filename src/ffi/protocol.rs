@@ -60,12 +60,31 @@ pub(crate) struct MethodCall<P: Serialize> {
 ///
 /// Note: `init_client` uses a different format - just the raw config JSON,
 /// not wrapped in an invocation.
+///
+/// All fields are required by the SDK (based on Python SDK's `defaults.py`).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct InitClientParams {
+    /// The service account token for authentication.
     pub service_account_token: String,
+    /// Programming language identifier (e.g., "Rust").
+    pub programming_language: String,
+    /// SDK version string.
+    pub sdk_version: String,
+    /// Integration name (for audit logs).
     pub integration_name: String,
+    /// Integration version.
     pub integration_version: String,
+    /// HTTP request library name (e.g., "reqwest").
+    pub request_library_name: String,
+    /// HTTP request library version.
+    pub request_library_version: String,
+    /// Operating system (e.g., "linux", "macos").
+    pub os: String,
+    /// Operating system version.
+    pub os_version: String,
+    /// CPU architecture (e.g., "aarch64", "x86_64").
+    pub architecture: String,
 }
 
 /// Parameters for resolving a single secret.
@@ -131,7 +150,7 @@ mod tests {
 
         // Check the structure matches expected format
         assert!(json.contains("\"invocation\""));
-        assert!(json.contains("\"clientId\":123"));
+        assert!(json.contains("\"clientId\":123"));  // Number, not string!
         assert!(json.contains("\"parameters\""));
         assert!(json.contains("\"name\":\"SecretsResolve\""));
         assert!(json.contains("\"secret_reference\":\"op://vault/item/field\""));
@@ -150,7 +169,7 @@ mod tests {
 
         assert!(parsed.get("invocation").is_some());
         let inv = &parsed["invocation"];
-        assert_eq!(inv["clientId"], 42);
+        assert_eq!(inv["clientId"], 42);  // Number, not string!
         assert_eq!(inv["parameters"]["name"], "SecretsResolve");
         assert_eq!(
             inv["parameters"]["parameters"]["secret_reference"],
@@ -162,15 +181,27 @@ mod tests {
     fn test_init_client_params_serialization() {
         let params = InitClientParams {
             service_account_token: "ops_test".to_string(),
+            programming_language: "Rust".to_string(),
+            sdk_version: "0.1.0".to_string(),
             integration_name: "test-app".to_string(),
             integration_version: "1.0.0".to_string(),
+            request_library_name: "reqwest".to_string(),
+            request_library_version: "0.11".to_string(),
+            os: "linux".to_string(),
+            os_version: "0.0.0".to_string(),
+            architecture: "aarch64".to_string(),
         };
 
         let json = serde_json::to_string(&params).unwrap();
 
         // Check camelCase field names
         assert!(json.contains("\"serviceAccountToken\":\"ops_test\""));
+        assert!(json.contains("\"programmingLanguage\":\"Rust\""));
+        assert!(json.contains("\"sdkVersion\":\"0.1.0\""));
         assert!(json.contains("\"integrationName\":\"test-app\""));
         assert!(json.contains("\"integrationVersion\":\"1.0.0\""));
+        assert!(json.contains("\"requestLibraryName\":\"reqwest\""));
+        assert!(json.contains("\"os\":\"linux\""));
+        assert!(json.contains("\"architecture\":\"aarch64\""));
     }
 }

@@ -15,6 +15,7 @@ use std::sync::Arc;
 /// methods for secret resolution.
 pub(crate) struct SdkClient {
     /// The client ID returned by the SDK's init_client.
+    /// The SDK returns it as a string but it's used as a number in invocations.
     client_id: u64,
 
     /// Reference to the loaded native library.
@@ -42,13 +43,26 @@ impl SdkClient {
     ) -> Result<Self> {
         let params = InitClientParams {
             service_account_token: token.expose_secret().to_string(),
+            programming_language: "Rust".to_string(),
+            // SDK version must match the native library's build number format
+            // "0030201" = version 0.3.2, build 01 (matching Python SDK's libop_uniffi_core.so)
+            sdk_version: "0030201".to_string(),
             integration_name: integration_name.to_string(),
             integration_version: integration_version.to_string(),
+            request_library_name: "reqwest".to_string(),
+            request_library_version: "0.11".to_string(),
+            os: std::env::consts::OS.to_string(),
+            os_version: "0.0.0".to_string(),
+            architecture: std::env::consts::ARCH.to_string(),
         };
 
         let config_json = serde_json::to_string(&params)?;
 
-        let client_id = library.init_client(&config_json)?;
+        // init_client returns a String, but the SDK uses it as a number in invocations
+        let client_id_str = library.init_client(&config_json)?;
+        let client_id = client_id_str.parse::<u64>().map_err(|e| Error::SdkError {
+            message: format!("invalid client_id '{}': {}", client_id_str, e),
+        })?;
 
         Ok(Self { client_id, library })
     }
@@ -116,6 +130,7 @@ impl Drop for SdkClient {
         #[cfg(feature = "tracing")]
         tracing::debug!(client_id = self.client_id, "releasing SDK client");
 
-        self.library.release_client(self.client_id);
+        // release_client expects the client_id as a string (RustBuffer)
+        self.library.release_client(&self.client_id.to_string());
     }
 }

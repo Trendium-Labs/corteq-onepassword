@@ -7,6 +7,7 @@
 use super::uniffi_types::{ForeignBytes, RustBuffer, RustCallStatus, CALL_SUCCESS};
 use crate::error::{Error, Result};
 use libloading::{Library, Symbol};
+use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -18,10 +19,19 @@ const SYMBOL_RUSTBUFFER_ALLOC: &[u8] = b"ffi_op_uniffi_core_rustbuffer_alloc\0";
 const SYMBOL_RUSTBUFFER_FREE: &[u8] = b"ffi_op_uniffi_core_rustbuffer_free\0";
 const SYMBOL_RUSTBUFFER_FROM_BYTES: &[u8] = b"ffi_op_uniffi_core_rustbuffer_from_bytes\0";
 
+// Async future handling symbols
+const SYMBOL_FUTURE_POLL_RUST_BUFFER: &[u8] =
+    b"ffi_op_uniffi_core_rust_future_poll_rust_buffer\0";
+const SYMBOL_FUTURE_COMPLETE_RUST_BUFFER: &[u8] =
+    b"ffi_op_uniffi_core_rust_future_complete_rust_buffer\0";
+const SYMBOL_FUTURE_FREE_RUST_BUFFER: &[u8] =
+    b"ffi_op_uniffi_core_rust_future_free_rust_buffer\0";
+
 /// Type alias for the init_client FFI function.
 ///
-/// Takes a JSON config as a RustBuffer and returns a RustBuffer containing the client ID.
-type InitClientFn = unsafe extern "C" fn(config: RustBuffer, call_status: *mut RustCallStatus) -> RustBuffer;
+/// Takes a JSON config as a RustBuffer and returns a future handle.
+/// The actual client_id (as a string) is obtained by polling and completing the future.
+type InitClientFn = unsafe extern "C" fn(config: RustBuffer) -> *mut c_void;
 
 /// Type alias for the invoke_sync FFI function.
 ///
@@ -33,8 +43,9 @@ type InvokeSyncFn = unsafe extern "C" fn(
 
 /// Type alias for the release_client FFI function.
 ///
-/// Releases a client session. Takes a RustBuffer containing JSON-serialized client ID.
-type ReleaseClientFn = unsafe extern "C" fn(client_id: RustBuffer, call_status: *mut RustCallStatus);
+/// Releases a client session by client_id (string serialized as RustBuffer).
+type ReleaseClientFn =
+    unsafe extern "C" fn(client_id: RustBuffer, call_status: *mut RustCallStatus);
 
 /// Type alias for the rustbuffer_alloc FFI function.
 ///
@@ -52,6 +63,32 @@ type RustBufferFreeFn = unsafe extern "C" fn(buf: RustBuffer, call_status: *mut 
 /// Creates a RustBuffer from foreign bytes.
 type RustBufferFromBytesFn =
     unsafe extern "C" fn(bytes: ForeignBytes, call_status: *mut RustCallStatus) -> RustBuffer;
+
+/// Callback type for async future polling.
+///
+/// Called when a future poll completes with (callback_data, poll_code).
+/// poll_code: 0 = READY, 1 = MAYBE_READY (need to poll again)
+type FutureContinuationCallback = extern "C" fn(callback_data: usize, poll_code: i8);
+
+/// Type alias for the rust_future_poll_rust_buffer FFI function.
+///
+/// Polls an async future that returns a RustBuffer.
+type FuturePollRustBufferFn = unsafe extern "C" fn(
+    handle: *mut c_void,
+    callback: FutureContinuationCallback,
+    callback_data: usize,
+);
+
+/// Type alias for the rust_future_complete_rust_buffer FFI function.
+///
+/// Completes an async future and returns the result as a RustBuffer.
+type FutureCompleteRustBufferFn =
+    unsafe extern "C" fn(handle: *mut c_void, call_status: *mut RustCallStatus) -> RustBuffer;
+
+/// Type alias for the rust_future_free_rust_buffer FFI function.
+///
+/// Frees an async future handle.
+type FutureFreeRustBufferFn = unsafe extern "C" fn(handle: *mut c_void);
 
 /// Wrapper around the loaded native library.
 ///
@@ -81,6 +118,15 @@ pub(crate) struct NativeLibrary {
 
     /// Pointer to rustbuffer_from_bytes function.
     rustbuffer_from_bytes: RustBufferFromBytesFn,
+
+    /// Pointer to rust_future_poll_rust_buffer function.
+    future_poll_rust_buffer: FuturePollRustBufferFn,
+
+    /// Pointer to rust_future_complete_rust_buffer function.
+    future_complete_rust_buffer: FutureCompleteRustBufferFn,
+
+    /// Pointer to rust_future_free_rust_buffer function.
+    future_free_rust_buffer: FutureFreeRustBufferFn,
 }
 
 // SAFETY: The library handle and function pointers are thread-safe.
@@ -165,6 +211,36 @@ impl NativeLibrary {
             *sym
         };
 
+        let future_poll_rust_buffer: FuturePollRustBufferFn = unsafe {
+            let sym: Symbol<FuturePollRustBufferFn> =
+                library
+                    .get(SYMBOL_FUTURE_POLL_RUST_BUFFER)
+                    .map_err(|e| Error::LibraryLoadError {
+                        message: format!("failed to load rust_future_poll_rust_buffer: {e}"),
+                    })?;
+            *sym
+        };
+
+        let future_complete_rust_buffer: FutureCompleteRustBufferFn = unsafe {
+            let sym: Symbol<FutureCompleteRustBufferFn> =
+                library
+                    .get(SYMBOL_FUTURE_COMPLETE_RUST_BUFFER)
+                    .map_err(|e| Error::LibraryLoadError {
+                        message: format!("failed to load rust_future_complete_rust_buffer: {e}"),
+                    })?;
+            *sym
+        };
+
+        let future_free_rust_buffer: FutureFreeRustBufferFn = unsafe {
+            let sym: Symbol<FutureFreeRustBufferFn> =
+                library
+                    .get(SYMBOL_FUTURE_FREE_RUST_BUFFER)
+                    .map_err(|e| Error::LibraryLoadError {
+                        message: format!("failed to load rust_future_free_rust_buffer: {e}"),
+                    })?;
+            *sym
+        };
+
         Ok(Self {
             library,
             init_client,
@@ -173,6 +249,9 @@ impl NativeLibrary {
             rustbuffer_alloc,
             rustbuffer_free,
             rustbuffer_from_bytes,
+            future_poll_rust_buffer,
+            future_complete_rust_buffer,
+            future_free_rust_buffer,
         })
     }
 
@@ -268,15 +347,37 @@ impl NativeLibrary {
     }
 
     /// Initialize a new client session.
-    pub fn init_client(&self, config_json: &str) -> Result<u64> {
+    ///
+    /// This is an async operation internally - we poll the future until complete.
+    /// Returns the client_id as a string.
+    pub fn init_client(&self, config_json: &str) -> Result<String> {
         let config_buffer = self.string_to_rustbuffer(config_json)?;
 
+        // Call init_client which returns a future handle (no call_status for async start)
+        // SAFETY: config_buffer is a valid RustBuffer
+        let future_handle = unsafe { (self.init_client)(config_buffer) };
+
+        if future_handle.is_null() {
+            return Err(Error::AuthenticationFailed {
+                message: "init_client returned null future handle".to_string(),
+            });
+        }
+
+        // Poll the future until ready using a blocking approach
+        self.poll_future_blocking(future_handle);
+
+        // Complete the future and get the result
         let mut call_status = RustCallStatus::new();
+        // SAFETY: future_handle is valid and we've polled until ready
+        let result_buffer = unsafe {
+            (self.future_complete_rust_buffer)(future_handle, &mut call_status)
+        };
 
-        // SAFETY: config_buffer is a valid RustBuffer, call_status is valid
-        // init_client returns a RustBuffer containing the serialized client_id
-        let result_buffer = unsafe { (self.init_client)(config_buffer, &mut call_status) };
+        // Free the future handle
+        // SAFETY: future_handle is valid
+        unsafe { (self.future_free_rust_buffer)(future_handle) };
 
+        // Check for errors
         if !call_status.is_success() {
             let error_msg = self.extract_error_message(&call_status);
             // SAFETY: We checked that call failed, so error_buf is initialized
@@ -289,19 +390,56 @@ impl NativeLibrary {
             });
         }
 
-        // Parse client_id from the returned buffer
-        let client_id_str = self
-            .rustbuffer_to_string(result_buffer)
-            .ok_or_else(|| Error::SdkError {
-                message: "empty client_id returned from SDK".to_string(),
-            })?;
+        // Extract the client_id string from the result buffer
+        self.rustbuffer_to_string(result_buffer).ok_or_else(|| Error::AuthenticationFailed {
+            message: "empty client_id from SDK".to_string(),
+        })
+    }
 
-        // Parse as u64 (SDK returns it as a JSON number)
-        let client_id: u64 = serde_json::from_str(&client_id_str).map_err(|e| Error::SdkError {
-            message: format!("failed to parse client_id '{}': {}", client_id_str, e),
-        })?;
+    /// Poll a future until it's ready using a blocking approach.
+    ///
+    /// Uses an atomic flag and a callback to detect when the future is ready.
+    fn poll_future_blocking(&self, future_handle: *mut c_void) {
+        use std::sync::atomic::{AtomicI8, Ordering};
 
-        Ok(client_id)
+        // Poll code constants
+        const POLL_READY: i8 = 0;
+        const POLL_MAYBE_READY: i8 = 1;
+
+        // Use a static atomic to receive the poll result from the callback
+        // This is safe because we only poll one future at a time (single-threaded blocking)
+        static POLL_RESULT: AtomicI8 = AtomicI8::new(-1);
+
+        // Callback that stores the poll code in the atomic
+        extern "C" fn poll_callback(_callback_data: usize, poll_code: i8) {
+            POLL_RESULT.store(poll_code, Ordering::SeqCst);
+        }
+
+        loop {
+            // Reset the poll result
+            POLL_RESULT.store(-1, Ordering::SeqCst);
+
+            // Poll the future
+            // SAFETY: future_handle is valid, callback is valid
+            unsafe {
+                (self.future_poll_rust_buffer)(future_handle, poll_callback, 0);
+            }
+
+            // Wait for the callback to be called
+            // The callback is called synchronously or from another thread
+            loop {
+                let result = POLL_RESULT.load(Ordering::SeqCst);
+                if result >= 0 {
+                    if result == POLL_READY {
+                        return; // Future is ready
+                    } else if result == POLL_MAYBE_READY {
+                        break; // Need to poll again
+                    }
+                }
+                // Small yield to avoid busy-spinning
+                std::thread::yield_now();
+            }
+        }
     }
 
     /// Invoke an SDK method synchronously.
@@ -336,17 +474,18 @@ impl NativeLibrary {
     }
 
     /// Release a client session.
-    pub fn release_client(&self, client_id: u64) {
-        // Serialize client_id to JSON (SDK expects RustBuffer with JSON-serialized ID)
-        let client_id_json = serde_json::to_string(&client_id).unwrap_or_default();
-        let client_id_buffer = match self.string_to_rustbuffer(&client_id_json) {
+    ///
+    /// The client_id is a string that was returned by init_client.
+    pub fn release_client(&self, client_id: &str) {
+        // Convert client_id string to RustBuffer
+        let client_id_buffer = match self.string_to_rustbuffer(client_id) {
             Ok(buf) => buf,
-            Err(_) => return, // Can't do much if allocation fails during cleanup
+            Err(_) => return, // Can't do much if we can't allocate the buffer
         };
 
         let mut call_status = RustCallStatus::new();
 
-        // SAFETY: client_id_buffer is a valid RustBuffer
+        // SAFETY: client_id_buffer is valid RustBuffer
         unsafe {
             (self.release_client)(client_id_buffer, &mut call_status);
         }
