@@ -1,0 +1,61 @@
+{
+  "env": {
+    "BASH_DEFAULT_TIMEOUT_MS": "900000",
+    "BASH_MAX_TIMEOUT_MS": "900000"
+  },
+  "permissions": {
+    "allow": [
+      "mcp__github__get_me",
+      "Bash(git remote get-url:*)",
+      "mcp__github__create_issue",
+      "mcp__github__get_issue",
+      "mcp__github__update_issue",
+      "Bash(cargo build:*)",
+      "Bash(cargo clean:*)",
+      "Bash(cargo clippy:*)",
+      "Bash(cargo test:*)",
+      "Bash(cargo test)",
+      "Bash(npm run type-check:*)",
+      "Bash(npm run build:*)",
+      "Bash(npx tsc:*)",
+      "Bash(find:*)",
+      "WebFetch(domain:github.com)",
+      "Bash(npm install:*)",
+      "Bash(cat:*)",
+      "Bash(cargo check:*)",
+      "Bash(sqlx migrate:*)",
+      "Bash(curl:*)",
+      "Read(//tmp/**)",
+      "Bash(netstat:*)",
+      "Bash(ss:*)",
+      "Bash(docker logs:*)",
+      "Bash(psql:*)",
+      "Bash(echo:*)",
+      "Bash(sqlx database create:*)",
+      "Bash(cargo sqlx:*)",
+      "Bash(cargo add:*)",
+      "Bash(mkdir:*)",
+      "mcp__notion__notion-fetch",
+      "mcp__notion__notion-update-page",
+      "mcp__notion__notion-create-pages",
+      "WebFetch(domain:www.notion.so)",
+      "Bash(SQLX_OFFLINE=true cargo build:*)",
+      "Bash(export SQLX_OFFLINE=true)",
+      "mcp__notion__notion-search",
+      "WebFetch(domain:docs.rs)",
+      "WebFetch(domain:crates.io)",
+      "Bash(cargo doc:*)",
+      "WebSearch",
+      "WebFetch(domain:pypi.org)",
+      "WebFetch(domain:developer.1password.com)",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "Bash(ls:*)",
+      "Bash(nm:*)",
+      "WebFetch(domain:mozilla.github.io)"
+    ],
+    "deny": [
+      "Bash(cargo run:*)"
+    ],
+    "ask": []
+  }
+}
