@@ -483,8 +483,9 @@ impl NativeLibrary {
 ///
 /// This looks for the library in the following locations:
 /// 1. Path specified by `ONEPASSWORD_LIB_PATH` environment variable
-/// 2. Path embedded by the build script via `OUT_DIR`
-/// 3. System library paths
+/// 2. Bundled library in `src/libs/{platform}/`
+/// 3. Build output directory (`OUT_DIR/lib/`) for PyPI download fallback
+/// 4. System library paths (`/usr/local/lib`, `/usr/lib`)
 pub(crate) fn find_library_path() -> Result<PathBuf> {
     // Check environment variable override
     if let Ok(path) = std::env::var("ONEPASSWORD_LIB_PATH") {
@@ -500,8 +501,20 @@ pub(crate) fn find_library_path() -> Result<PathBuf> {
         });
     }
 
-    // Check the build output directory (embedded at compile time)
     let lib_name = library_filename();
+
+    // Check bundled library path (src/libs/{platform}/)
+    let platform_dir = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let bundled_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("libs")
+        .join(&platform_dir)
+        .join(&lib_name);
+    if bundled_path.exists() {
+        return Ok(bundled_path);
+    }
+
+    // Check the build output directory (for PyPI download fallback)
     let out_dir_lib = PathBuf::from(env!("OUT_DIR")).join("lib").join(&lib_name);
     if out_dir_lib.exists() {
         return Ok(out_dir_lib);
