@@ -2,12 +2,53 @@
 //!
 //! This module provides the main `OnePassword` client and its builder.
 
+use base64::Engine;
 use crate::error::{Error, Result};
 use crate::ffi::{load_library, SdkClient};
 use crate::secret::{SecretMap, SecretReference};
 use secrecy::SecretString;
 use std::sync::Arc;
 use tokio::sync::Mutex;
+
+/// Prefix for 1Password service account tokens.
+const TOKEN_PREFIX: &str = "ops_";
+
+/// Validate a 1Password service account token format.
+///
+/// Tokens must:
+/// - Start with "ops_" prefix
+/// - Contain valid base64 after the prefix
+/// - Decode to JSON with required fields (signInAddress, email, deviceUuid)
+///
+/// This validation ensures early error detection with clear error messages,
+/// rather than cryptic SDK errors at connect time.
+fn validate_token(token: &str) -> Result<()> {
+    // Check prefix
+    if !token.starts_with(TOKEN_PREFIX) {
+        return Err(Error::InvalidToken);
+    }
+
+    let payload = &token[TOKEN_PREFIX.len()..];
+
+    // Decode base64 (1Password uses URL-safe base64 without padding)
+    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .map_err(|_| Error::InvalidToken)?;
+
+    // Parse JSON and check required fields
+    let json: serde_json::Value =
+        serde_json::from_slice(&decoded).map_err(|_| Error::InvalidToken)?;
+
+    // Validate required fields exist
+    const REQUIRED_FIELDS: &[&str] = &["signInAddress", "email", "deviceUuid"];
+    for field in REQUIRED_FIELDS {
+        if json.get(*field).is_none() {
+            return Err(Error::InvalidToken);
+        }
+    }
+
+    Ok(())
+}
 
 /// Builder for configuring and creating a `OnePassword` client.
 ///
@@ -218,6 +259,9 @@ impl OnePassword {
             return Err(Error::MissingAuthToken);
         }
 
+        // Validate token format before accepting
+        validate_token(&token)?;
+
         Ok(OnePasswordBuilder::new(token))
     }
 
@@ -231,16 +275,26 @@ impl OnePassword {
     /// Avoid hardcoding tokens in source code. Prefer [`from_env()`](Self::from_env)
     /// for production use.
     ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidToken`] if the token format is invalid.
+    /// Valid tokens start with "ops_" and contain a base64-encoded JSON payload.
+    ///
     /// # Examples
     ///
     /// ```ignore
     /// let token = std::env::var("CUSTOM_TOKEN_VAR")?;
-    /// let client = OnePassword::from_token(&token)
+    /// let client = OnePassword::from_token(&token)?
     ///     .connect()
     ///     .await?;
     /// ```
-    pub fn from_token(token: impl Into<String>) -> OnePasswordBuilder {
-        OnePasswordBuilder::new(token)
+    pub fn from_token(token: impl Into<String>) -> Result<OnePasswordBuilder> {
+        let token = token.into();
+
+        // Validate token format before accepting
+        validate_token(&token)?;
+
+        Ok(OnePasswordBuilder::new(token))
     }
 
     /// Resolve a single secret by reference.
