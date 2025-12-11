@@ -51,10 +51,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 println!("Port: [retrieved, {} chars]", port.expose_secret().len());
             }
             if let Some(username) = secrets.get("username") {
-                println!("Username: [retrieved, {} chars]", username.expose_secret().len());
+                println!(
+                    "Username: [retrieved, {} chars]",
+                    username.expose_secret().len()
+                );
             }
             if let Some(password) = secrets.get("password") {
-                println!("Password: [retrieved, {} chars]", password.expose_secret().len());
+                println!(
+                    "Password: [retrieved, {} chars]",
+                    password.expose_secret().len()
+                );
             }
 
             // Example: Use secrets securely (pass to driver, not logged)

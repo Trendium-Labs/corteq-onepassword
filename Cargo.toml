@@ -47,6 +47,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 tempfile = "3"
 base64 = "0.22"
 serial_test = "3.2.0"
+husky-rs = "0.1.5"
 
 [build-dependencies]
 reqwest = { version = "0.12", features = ["blocking", "rustls-tls", "json"] }

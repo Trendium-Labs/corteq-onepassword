@@ -96,7 +96,10 @@ pub enum Error {
 impl Error {
     /// Check if this error is retriable (e.g., transient network issues).
     pub fn is_retriable(&self) -> bool {
-        matches!(self, Error::NetworkError { .. } | Error::SessionError { .. })
+        matches!(
+            self,
+            Error::NetworkError { .. } | Error::SessionError { .. }
+        )
     }
 
     /// Check if this error indicates an authentication problem.

@@ -2,10 +2,10 @@
 //!
 //! This module provides the main `OnePassword` client and its builder.
 
-use base64::Engine;
 use crate::error::{Error, Result};
 use crate::ffi::{load_library, SdkClient};
 use crate::secret::{SecretMap, SecretReference};
+use base64::Engine;
 use secrecy::SecretString;
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -170,7 +170,12 @@ impl OnePasswordBuilder {
         let library = load_library()?;
 
         // Initialize the SDK client
-        let client = SdkClient::init(library, &self.token, &integration_name, &integration_version)?;
+        let client = SdkClient::init(
+            library,
+            &self.token,
+            &integration_name,
+            &integration_version,
+        )?;
 
         #[cfg(feature = "tracing")]
         tracing::info!("connected to 1Password");
@@ -281,7 +286,8 @@ impl OnePassword {
     /// }
     /// ```
     pub fn from_env() -> Result<OnePasswordBuilder> {
-        let token = std::env::var("OP_SERVICE_ACCOUNT_TOKEN").map_err(|_| Error::MissingAuthToken)?;
+        let token =
+            std::env::var("OP_SERVICE_ACCOUNT_TOKEN").map_err(|_| Error::MissingAuthToken)?;
 
         if token.is_empty() {
             return Err(Error::MissingAuthToken);
@@ -483,9 +489,7 @@ impl OnePassword {
 
         let secrets = self.secrets(&references).await?;
 
-        Ok(SecretMap::from_pairs(
-            names.into_iter().zip(secrets),
-        ))
+        Ok(SecretMap::from_pairs(names.into_iter().zip(secrets)))
     }
 }
 
@@ -588,7 +592,7 @@ mod tests {
         // Valid format with all required fields
         // {"signInAddress":"example.com","email":"test@test.com","deviceUuid":"123"}
         let valid_payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
-            r#"{"signInAddress":"example.com","email":"test@test.com","deviceUuid":"123"}"#
+            r#"{"signInAddress":"example.com","email":"test@test.com","deviceUuid":"123"}"#,
         );
         let token = format!("ops_{valid_payload}");
         let result = OnePassword::from_token(&token);
@@ -599,7 +603,7 @@ mod tests {
     fn test_builder_integration_chaining() {
         // Use a valid token format for testing builder functionality
         let valid_payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
-            r#"{"signInAddress":"example.com","email":"test@test.com","deviceUuid":"123"}"#
+            r#"{"signInAddress":"example.com","email":"test@test.com","deviceUuid":"123"}"#,
         );
         let token = format!("ops_{valid_payload}");
 

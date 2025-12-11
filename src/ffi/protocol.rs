@@ -129,7 +129,7 @@ mod tests {
 
         // Check the structure matches expected format
         assert!(json.contains("\"invocation\""));
-        assert!(json.contains("\"clientId\":123"));  // Number, not string!
+        assert!(json.contains("\"clientId\":123")); // Number, not string!
         assert!(json.contains("\"parameters\""));
         assert!(json.contains("\"name\":\"SecretsResolve\""));
         assert!(json.contains("\"secret_reference\":\"op://vault/item/field\""));
@@ -148,7 +148,7 @@ mod tests {
 
         assert!(parsed.get("invocation").is_some());
         let inv = &parsed["invocation"];
-        assert_eq!(inv["clientId"], 42);  // Number, not string!
+        assert_eq!(inv["clientId"], 42); // Number, not string!
         assert_eq!(inv["parameters"]["name"], "SecretsResolve");
         assert_eq!(
             inv["parameters"]["parameters"]["secret_reference"],

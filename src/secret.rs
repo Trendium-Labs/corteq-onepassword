@@ -111,11 +111,15 @@ impl SecretReference {
             }),
             n if n < 3 => Err(Error::InvalidReference {
                 reference: reference.to_string(),
-                reason: format!("expected at least 3 path components (vault/item/field), found {n}"),
+                reason: format!(
+                    "expected at least 3 path components (vault/item/field), found {n}"
+                ),
             }),
             n => Err(Error::InvalidReference {
                 reference: reference.to_string(),
-                reason: format!("expected 3 or 4 path components (vault/item/[section/]field), found {n}"),
+                reason: format!(
+                    "expected 3 or 4 path components (vault/item/[section/]field), found {n}"
+                ),
             }),
         }
     }

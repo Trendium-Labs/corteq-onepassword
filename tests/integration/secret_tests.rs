@@ -114,10 +114,17 @@ async fn test_resolve_single_secret() {
         .expect("connect should succeed");
 
     let result = client.secret(&secret_ref).await;
-    assert!(result.is_ok(), "Failed to resolve secret: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Failed to resolve secret: {:?}",
+        result.err()
+    );
 
     let secret = result.unwrap();
-    assert!(!secret.expose_secret().is_empty(), "Secret should not be empty");
+    assert!(
+        !secret.expose_secret().is_empty(),
+        "Secret should not be empty"
+    );
 
     // Optionally verify the value
     if let Some(expected) = get_test_secret_value() {
@@ -193,7 +200,11 @@ async fn test_resolve_batch_secrets() {
 
     // Resolve the same secret twice (as a basic batch test)
     let result = client.secrets(&[&secret_ref, &secret_ref]).await;
-    assert!(result.is_ok(), "Failed to resolve secrets: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Failed to resolve secrets: {:?}",
+        result.err()
+    );
 
     let secrets = result.unwrap();
     assert_eq!(secrets.len(), 2);
@@ -226,7 +237,11 @@ async fn test_resolve_named_secrets() {
         .secrets_named(&[("my_secret", &secret_ref), ("another_name", &secret_ref)])
         .await;
 
-    assert!(result.is_ok(), "Failed to resolve secrets: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Failed to resolve secrets: {:?}",
+        result.err()
+    );
 
     let secrets = result.unwrap();
     assert!(secrets.get("my_secret").is_some());

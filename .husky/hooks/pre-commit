@@ -1,0 +1,20 @@
+#!/bin/sh
+set -e
+
+echo "Running pre-commit checks..."
+
+# Format code
+echo "Running cargo fmt..."
+cargo fmt --all
+
+# # Check if formatting changed any files
+# if ! git diff --quiet; then
+#     echo "cargo fmt made changes. Adding formatted files to commit..."
+#     git add -u
+# fi
+
+# # Run tests
+# echo "Running cargo test..."
+# cargo test
+
+echo "Pre-commit checks passed!"

@@ -61,9 +61,8 @@ fn test_from_token_rejects_invalid() {
 fn test_builder_integration_method() {
     // Use a valid token format for testing builder functionality
     use base64::Engine;
-    let valid_payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
-        r#"{"signInAddress":"example.com","email":"test@test.com","deviceUuid":"123"}"#
-    );
+    let valid_payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(r#"{"signInAddress":"example.com","email":"test@test.com","deviceUuid":"123"}"#);
     let token = format!("ops_{valid_payload}");
 
     let builder = OnePassword::from_token(&token)

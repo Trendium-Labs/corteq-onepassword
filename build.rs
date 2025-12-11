@@ -197,9 +197,7 @@ fn get_wheel_info(config: &PlatformConfig) -> Result<WheelInfo, String> {
         .map_err(|e| format!("Failed to parse PyPI response: {e}"))?;
 
     // Find the wheel matching our platform
-    let urls = json["urls"]
-        .as_array()
-        .ok_or("No urls in PyPI response")?;
+    let urls = json["urls"].as_array().ok_or("No urls in PyPI response")?;
 
     // Look for a wheel matching our platform tag
     for url_info in urls {
@@ -231,8 +229,7 @@ fn get_wheel_info(config: &PlatformConfig) -> Result<WheelInfo, String> {
 
 /// Download a file from a URL.
 fn download_file(url: &str) -> Result<Vec<u8>, String> {
-    let response = reqwest::blocking::get(url)
-        .map_err(|e| format!("Download failed: {e}"))?;
+    let response = reqwest::blocking::get(url).map_err(|e| format!("Download failed: {e}"))?;
 
     if !response.status().is_success() {
         let status = response.status();

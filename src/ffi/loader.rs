@@ -19,12 +19,10 @@ const SYMBOL_RUSTBUFFER_FREE: &[u8] = b"ffi_op_uniffi_core_rustbuffer_free\0";
 const SYMBOL_RUSTBUFFER_FROM_BYTES: &[u8] = b"ffi_op_uniffi_core_rustbuffer_from_bytes\0";
 
 // Async future handling symbols
-const SYMBOL_FUTURE_POLL_RUST_BUFFER: &[u8] =
-    b"ffi_op_uniffi_core_rust_future_poll_rust_buffer\0";
+const SYMBOL_FUTURE_POLL_RUST_BUFFER: &[u8] = b"ffi_op_uniffi_core_rust_future_poll_rust_buffer\0";
 const SYMBOL_FUTURE_COMPLETE_RUST_BUFFER: &[u8] =
     b"ffi_op_uniffi_core_rust_future_complete_rust_buffer\0";
-const SYMBOL_FUTURE_FREE_RUST_BUFFER: &[u8] =
-    b"ffi_op_uniffi_core_rust_future_free_rust_buffer\0";
+const SYMBOL_FUTURE_FREE_RUST_BUFFER: &[u8] = b"ffi_op_uniffi_core_rust_future_free_rust_buffer\0";
 
 /// Type alias for the init_client FFI function.
 ///
@@ -35,10 +33,8 @@ type InitClientFn = unsafe extern "C" fn(config: RustBuffer) -> *mut c_void;
 /// Type alias for the invoke_sync FFI function.
 ///
 /// Takes method JSON as RustBuffer (client ID is in the JSON payload), returns result as RustBuffer.
-type InvokeSyncFn = unsafe extern "C" fn(
-    method: RustBuffer,
-    call_status: *mut RustCallStatus,
-) -> RustBuffer;
+type InvokeSyncFn =
+    unsafe extern "C" fn(method: RustBuffer, call_status: *mut RustCallStatus) -> RustBuffer;
 
 /// Type alias for the release_client FFI function.
 ///
@@ -180,42 +176,38 @@ impl NativeLibrary {
         };
 
         let rustbuffer_from_bytes: RustBufferFromBytesFn = unsafe {
-            let sym: Symbol<RustBufferFromBytesFn> =
-                library
-                    .get(SYMBOL_RUSTBUFFER_FROM_BYTES)
-                    .map_err(|e| Error::LibraryLoadError {
-                        message: format!("failed to load rustbuffer_from_bytes: {e}"),
-                    })?;
+            let sym: Symbol<RustBufferFromBytesFn> = library
+                .get(SYMBOL_RUSTBUFFER_FROM_BYTES)
+                .map_err(|e| Error::LibraryLoadError {
+                    message: format!("failed to load rustbuffer_from_bytes: {e}"),
+                })?;
             *sym
         };
 
         let future_poll_rust_buffer: FuturePollRustBufferFn = unsafe {
-            let sym: Symbol<FuturePollRustBufferFn> =
-                library
-                    .get(SYMBOL_FUTURE_POLL_RUST_BUFFER)
-                    .map_err(|e| Error::LibraryLoadError {
-                        message: format!("failed to load rust_future_poll_rust_buffer: {e}"),
-                    })?;
+            let sym: Symbol<FuturePollRustBufferFn> = library
+                .get(SYMBOL_FUTURE_POLL_RUST_BUFFER)
+                .map_err(|e| Error::LibraryLoadError {
+                message: format!("failed to load rust_future_poll_rust_buffer: {e}"),
+            })?;
             *sym
         };
 
         let future_complete_rust_buffer: FutureCompleteRustBufferFn = unsafe {
-            let sym: Symbol<FutureCompleteRustBufferFn> =
-                library
-                    .get(SYMBOL_FUTURE_COMPLETE_RUST_BUFFER)
-                    .map_err(|e| Error::LibraryLoadError {
-                        message: format!("failed to load rust_future_complete_rust_buffer: {e}"),
-                    })?;
+            let sym: Symbol<FutureCompleteRustBufferFn> = library
+                .get(SYMBOL_FUTURE_COMPLETE_RUST_BUFFER)
+                .map_err(|e| Error::LibraryLoadError {
+                    message: format!("failed to load rust_future_complete_rust_buffer: {e}"),
+                })?;
             *sym
         };
 
         let future_free_rust_buffer: FutureFreeRustBufferFn = unsafe {
-            let sym: Symbol<FutureFreeRustBufferFn> =
-                library
-                    .get(SYMBOL_FUTURE_FREE_RUST_BUFFER)
-                    .map_err(|e| Error::LibraryLoadError {
-                        message: format!("failed to load rust_future_free_rust_buffer: {e}"),
-                    })?;
+            let sym: Symbol<FutureFreeRustBufferFn> = library
+                .get(SYMBOL_FUTURE_FREE_RUST_BUFFER)
+                .map_err(|e| Error::LibraryLoadError {
+                message: format!("failed to load rust_future_free_rust_buffer: {e}"),
+            })?;
             *sym
         };
 
@@ -346,9 +338,8 @@ impl NativeLibrary {
         // Complete the future and get the result
         let mut call_status = RustCallStatus::new();
         // SAFETY: future_handle is valid and we've polled until ready
-        let result_buffer = unsafe {
-            (self.future_complete_rust_buffer)(future_handle, &mut call_status)
-        };
+        let result_buffer =
+            unsafe { (self.future_complete_rust_buffer)(future_handle, &mut call_status) };
 
         // Free the future handle
         // SAFETY: future_handle is valid
@@ -368,9 +359,10 @@ impl NativeLibrary {
         }
 
         // Extract the client_id string from the result buffer
-        self.rustbuffer_to_string(result_buffer).ok_or_else(|| Error::AuthenticationFailed {
-            message: "empty client_id from SDK".to_string(),
-        })
+        self.rustbuffer_to_string(result_buffer)
+            .ok_or_else(|| Error::AuthenticationFailed {
+                message: "empty client_id from SDK".to_string(),
+            })
     }
 
     /// Poll a future until it's ready using a blocking approach.
@@ -513,10 +505,7 @@ pub(crate) fn find_library_path() -> Result<PathBuf> {
 
         // Verify filename matches expected library name to prevent loading arbitrary libraries
         let expected_name = library_filename();
-        let actual_name = canonical
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("");
+        let actual_name = canonical.file_name().and_then(|n| n.to_str()).unwrap_or("");
 
         if actual_name != expected_name {
             return Err(Error::LibraryLoadError {
