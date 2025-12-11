@@ -419,9 +419,9 @@ impl OnePassword {
     ///     ("db_pass", "op://prod/database/password"),
     /// ]).await?;
     ///
-    /// let host = secrets.get("db_host").unwrap().expose_secret();
-    /// let user = secrets.get("db_user").unwrap().expose_secret();
-    /// let pass = secrets.get("db_pass").unwrap().expose_secret();
+    /// let host = secrets.get("db_host").expect("db_host not found").expose_secret();
+    /// let user = secrets.get("db_user").expect("db_user not found").expose_secret();
+    /// let pass = secrets.get("db_pass").expect("db_pass not found").expose_secret();
     /// ```
     pub async fn secrets_named(&self, mappings: &[(&str, &str)]) -> Result<SecretMap> {
         let references: Vec<&str> = mappings.iter().map(|(_, r)| *r).collect();

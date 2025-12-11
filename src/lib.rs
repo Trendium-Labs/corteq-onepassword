@@ -91,7 +91,7 @@
 //!     ("pass", "op://prod/db/pass"),
 //! ]).await?;
 //!
-//! let host = secrets.get("host").unwrap().expose_secret();
+//! let host = secrets.get("host").expect("host secret").expose_secret();
 //! ```
 //!
 //! ## Sharing the Client
