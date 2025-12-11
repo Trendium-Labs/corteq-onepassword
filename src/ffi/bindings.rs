@@ -8,6 +8,7 @@ use crate::ffi::loader::NativeLibrary;
 use crate::ffi::protocol::*;
 use secrecy::{ExposeSecret, SecretString};
 use std::sync::Arc;
+use zeroize::Zeroize;
 
 /// SDK client wrapper providing safe access to 1Password operations.
 ///
@@ -56,10 +57,16 @@ impl SdkClient {
             architecture: std::env::consts::ARCH.to_string(),
         };
 
-        let config_json = serde_json::to_string(&params)?;
+        let mut config_json = serde_json::to_string(&params)?;
 
         // init_client returns a String, but the SDK uses it as a number in invocations
-        let client_id_str = library.init_client(&config_json)?;
+        let result = library.init_client(&config_json);
+
+        // Zeroize the JSON string containing the service account token
+        // to prevent exposure in memory dumps (CWE-316)
+        config_json.zeroize();
+
+        let client_id_str = result?;
         let client_id = client_id_str.parse::<u64>().map_err(|e| Error::SdkError {
             message: format!("invalid client_id '{client_id_str}': {e}"),
         })?;
