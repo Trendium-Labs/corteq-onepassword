@@ -18,6 +18,8 @@ struct PlatformConfig {
     platform_tag: &'static str,
     /// Output library filename.
     lib_name: &'static str,
+    /// Directory name for bundled libraries (e.g., "linux-x86_64").
+    bundled_dir: &'static str,
 }
 
 /// Information about a wheel file from PyPI.
@@ -34,20 +36,43 @@ fn get_platform_config(target_os: &str, target_arch: &str) -> Option<PlatformCon
         ("linux", "x86_64") => Some(PlatformConfig {
             platform_tag: "manylinux_2_32_x86_64",
             lib_name: "libop_uniffi_core.so",
+            bundled_dir: "linux-x86_64",
         }),
         ("linux", "aarch64") => Some(PlatformConfig {
             platform_tag: "manylinux_2_32_aarch64",
             lib_name: "libop_uniffi_core.so",
+            bundled_dir: "linux-aarch64",
         }),
         ("macos", "x86_64") => Some(PlatformConfig {
             platform_tag: "macosx_10_9_x86_64",
             lib_name: "libop_uniffi_core.dylib",
+            bundled_dir: "macos-x86_64",
         }),
         ("macos", "aarch64") => Some(PlatformConfig {
             platform_tag: "macosx_11_0_arm64",
             lib_name: "libop_uniffi_core.dylib",
+            bundled_dir: "macos-aarch64",
         }),
         _ => None,
+    }
+}
+
+/// Find bundled library in src/libs/{platform}/.
+///
+/// Returns the path to the library if it exists, None otherwise.
+fn find_bundled_library(config: &PlatformConfig) -> Option<PathBuf> {
+    // Get the manifest directory (where Cargo.toml is)
+    let manifest_dir = env::var("CARGO_MANIFEST_DIR").ok()?;
+    let bundled_path = PathBuf::from(manifest_dir)
+        .join("src")
+        .join("libs")
+        .join(config.bundled_dir)
+        .join(config.lib_name);
+
+    if bundled_path.exists() {
+        Some(bundled_path)
+    } else {
+        None
     }
 }
 
@@ -79,12 +104,6 @@ fn main() {
         }
     }
 
-    // Check if download should be skipped (for offline builds with pre-cached library)
-    if env::var("ONEPASSWORD_SKIP_DOWNLOAD").is_ok() {
-        println!("cargo:warning=Skipping library download (ONEPASSWORD_SKIP_DOWNLOAD set)");
-        return;
-    }
-
     // Get platform configuration
     let config = get_platform_config(&target_os, &target_arch).unwrap_or_else(|| {
         panic!(
@@ -92,6 +111,23 @@ fn main() {
              Supported platforms: linux-x86_64, linux-aarch64, macos-x86_64, macos-aarch64"
         );
     });
+
+    // Check for bundled library in src/libs/{platform}/
+    if let Some(bundled_path) = find_bundled_library(&config) {
+        let bundled_display = bundled_path.display();
+        println!("cargo:warning=Using bundled library: {bundled_display}");
+        if let Some(parent) = bundled_path.parent() {
+            let parent_display = parent.display();
+            println!("cargo:rustc-link-search=native={parent_display}");
+        }
+        return;
+    }
+
+    // Check if download should be skipped (for offline builds with pre-cached library)
+    if env::var("ONEPASSWORD_SKIP_DOWNLOAD").is_ok() {
+        println!("cargo:warning=Skipping library download (ONEPASSWORD_SKIP_DOWNLOAD set)");
+        return;
+    }
 
     // Determine output directory
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));

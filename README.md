@@ -144,6 +144,70 @@ corteq-onepassword = { version = "0.1", features = ["blocking"] }
 | Windows  | -            | ❌ Not supported |
 | Alpine   | -            | ❌ Not supported (musl) |
 
+## Build Process
+
+The build script looks for the 1Password SDK native library in this order:
+
+1. **`ONEPASSWORD_LIB_PATH`** - Custom path via environment variable
+2. **Bundled libraries** - Pre-downloaded in `src/libs/{platform}/`
+3. **PyPI download** - Automatic download at build time (requires network)
+
+### Bundled Libraries (Git LFS)
+
+This repository includes pre-downloaded libraries for all supported platforms in `src/libs/`:
+
+```
+src/libs/
+├── linux-x86_64/libop_uniffi_core.so      (~18MB)
+├── linux-aarch64/libop_uniffi_core.so     (~17MB)
+├── macos-x86_64/libop_uniffi_core.dylib   (~16MB)
+└── macos-aarch64/libop_uniffi_core.dylib  (~15MB)
+```
+
+These files are tracked with **Git LFS** due to their size. After cloning:
+
+```bash
+git lfs pull  # Download the actual library files
+```
+
+**Why bundle libraries?**
+- **crates.io size limit**: crates.io enforces a 10MB limit per crate, so we can't include libraries there
+- **Offline builds**: No network access required when using bundled libraries
+- **Build reproducibility**: Known library versions with verified checksums
+
+### Refreshing Bundled Libraries
+
+To update the bundled libraries (e.g., for a new SDK version):
+
+```bash
+./scripts/download-libs.sh
+```
+
+This script fetches all 4 platform libraries from PyPI with SHA256 verification.
+
+### PyPI Fallback
+
+If bundled libraries are not found, the build script downloads from PyPI:
+
+1. Fetches metadata from PyPI's JSON API
+2. Downloads the appropriate wheel for your target platform
+3. Verifies the SHA256 checksum
+4. Extracts the native library
+
+### Network Requirements
+
+When downloading from PyPI, network access is required to:
+- `pypi.org` - Package metadata and checksums
+- `files.pythonhosted.org` - Library downloads
+
+### Custom Library Path
+
+For custom library locations:
+
+```bash
+export ONEPASSWORD_LIB_PATH="/path/to/libop_uniffi_core.so"
+```
+
 ## Security
 
 - Tokens wrapped in `SecretString` and zeroized on drop
