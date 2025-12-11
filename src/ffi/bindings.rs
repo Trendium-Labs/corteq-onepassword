@@ -43,7 +43,7 @@ impl SdkClient {
         integration_version: &str,
     ) -> Result<Self> {
         let params = InitClientParams {
-            service_account_token: token.expose_secret().to_string(),
+            service_account_token: SecretString::from(token.expose_secret().to_string()),
             programming_language: "Rust".to_string(),
             // SDK version must match the native library's build number format
             // "0030201" = version 0.3.2, build 01 (matching Python SDK's libop_uniffi_core.so)

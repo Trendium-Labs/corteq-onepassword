@@ -3,6 +3,7 @@
 //! The 1Password SDK uses a custom "invocation" format for all operations.
 //! This module defines the request and response types for serialization.
 
+use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
 
 // ============================================================================
@@ -56,6 +57,14 @@ pub(crate) struct MethodCall<P: Serialize> {
 // SDK-specific request parameters
 // ============================================================================
 
+/// Helper to serialize SecretString by exposing its value.
+fn serialize_secret<S>(secret: &SecretString, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    serializer.serialize_str(secret.expose_secret())
+}
+
 /// Parameters for initializing the 1Password client.
 ///
 /// Note: `init_client` uses a different format - just the raw config JSON,
@@ -66,7 +75,9 @@ pub(crate) struct MethodCall<P: Serialize> {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct InitClientParams {
     /// The service account token for authentication.
-    pub service_account_token: String,
+    /// Wrapped in SecretString to prevent exposure in Debug output (CWE-532).
+    #[serde(serialize_with = "serialize_secret")]
+    pub service_account_token: SecretString,
     /// Programming language identifier (e.g., "Rust").
     pub programming_language: String,
     /// SDK version string.
@@ -148,7 +159,7 @@ mod tests {
     #[test]
     fn test_init_client_params_serialization() {
         let params = InitClientParams {
-            service_account_token: "ops_test".to_string(),
+            service_account_token: SecretString::from("ops_test".to_string()),
             programming_language: "Rust".to_string(),
             sdk_version: "0.1.0".to_string(),
             integration_name: "test-app".to_string(),
@@ -171,5 +182,34 @@ mod tests {
         assert!(json.contains("\"requestLibraryName\":\"reqwest\""));
         assert!(json.contains("\"os\":\"linux\""));
         assert!(json.contains("\"architecture\":\"aarch64\""));
+    }
+
+    #[test]
+    fn test_init_client_params_debug_redacts_token() {
+        let params = InitClientParams {
+            service_account_token: SecretString::from("ops_secret_token_12345".to_string()),
+            programming_language: "Rust".to_string(),
+            sdk_version: "0.1.0".to_string(),
+            integration_name: "test-app".to_string(),
+            integration_version: "1.0.0".to_string(),
+            request_library_name: "reqwest".to_string(),
+            request_library_version: "0.11".to_string(),
+            os: "linux".to_string(),
+            os_version: "0.0.0".to_string(),
+            architecture: "aarch64".to_string(),
+        };
+
+        let debug_output = format!("{:?}", params);
+
+        // Token should NOT appear in debug output
+        assert!(!debug_output.contains("ops_secret_token_12345"));
+        assert!(!debug_output.contains("secret_token"));
+
+        // SecretString shows [REDACTED] instead
+        assert!(debug_output.contains("[REDACTED]") || debug_output.contains("Secret"));
+
+        // Other fields should still be visible
+        assert!(debug_output.contains("Rust"));
+        assert!(debug_output.contains("test-app"));
     }
 }
