@@ -1,0 +1,454 @@
+//! 1Password client implementation.
+//!
+//! This module provides the main `OnePassword` client and its builder.
+
+use crate::error::{Error, Result};
+use crate::ffi::{load_library, SdkClient};
+use crate::secret::{SecretMap, SecretReference};
+use secrecy::SecretString;
+use std::sync::Arc;
+use tokio::sync::Mutex;
+
+/// Builder for configuring and creating a `OnePassword` client.
+///
+/// Use [`OnePassword::from_env()`] or [`OnePassword::from_token()`] to create a builder,
+/// then configure it and call [`connect()`](OnePasswordBuilder::connect) to establish
+/// the connection.
+///
+/// # Examples
+///
+/// ```ignore
+/// use corteq_onepassword::OnePassword;
+///
+/// // From environment variable
+/// let client = OnePassword::from_env()?
+///     .integration("my-app", "1.0.0")
+///     .connect()
+///     .await?;
+///
+/// // From explicit token
+/// let client = OnePassword::from_token("ops_...")
+///     .integration("my-app", "1.0.0")
+///     .connect()
+///     .await?;
+/// ```
+pub struct OnePasswordBuilder {
+    /// The service account token (wrapped for security).
+    token: SecretString,
+
+    /// Integration name for 1Password audit logs.
+    integration_name: Option<String>,
+
+    /// Integration version for 1Password audit logs.
+    integration_version: Option<String>,
+}
+
+impl OnePasswordBuilder {
+    /// Create a new builder with the given token.
+    fn new(token: impl Into<String>) -> Self {
+        Self {
+            token: SecretString::from(token.into()),
+            integration_name: None,
+            integration_version: None,
+        }
+    }
+
+    /// Set the integration name and version for 1Password audit logs.
+    ///
+    /// This metadata appears in 1Password's audit logs, helping identify
+    /// which application is accessing secrets.
+    ///
+    /// If not set, defaults to `corteq-onepassword` and the crate version.
+    ///
+    /// # Examples
+    ///
+    /// ```ignore
+    /// let client = OnePassword::from_env()?
+    ///     .integration("contact-guard", "2.1.0")
+    ///     .connect()
+    ///     .await?;
+    /// ```
+    pub fn integration(mut self, name: &str, version: &str) -> Self {
+        self.integration_name = Some(name.to_string());
+        self.integration_version = Some(version.to_string());
+        self
+    }
+
+    /// Connect to 1Password and create the client.
+    ///
+    /// This establishes a session with 1Password using the configured
+    /// service account token.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if:
+    /// - The native library cannot be loaded
+    /// - Authentication fails (invalid or expired token)
+    /// - Network issues prevent connection
+    ///
+    /// # Examples
+    ///
+    /// ```ignore
+    /// let client = OnePassword::from_env()?
+    ///     .connect()
+    ///     .await?;
+    /// ```
+    pub async fn connect(self) -> Result<OnePassword> {
+        let integration_name = self
+            .integration_name
+            .unwrap_or_else(|| "corteq-onepassword".to_string());
+        let integration_version = self
+            .integration_version
+            .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+
+        #[cfg(feature = "tracing")]
+        tracing::debug!(
+            integration_name = %integration_name,
+            integration_version = %integration_version,
+            "connecting to 1Password"
+        );
+
+        // Load the native library
+        let library = load_library()?;
+
+        // Initialize the SDK client
+        let client = SdkClient::init(library, &self.token, &integration_name, &integration_version)?;
+
+        #[cfg(feature = "tracing")]
+        tracing::info!("connected to 1Password");
+
+        Ok(OnePassword {
+            client: Arc::new(Mutex::new(client)),
+        })
+    }
+
+    /// Connect to 1Password synchronously (blocking).
+    ///
+    /// This is equivalent to `connect()` but blocks the current thread
+    /// instead of returning a future.
+    ///
+    /// # Feature Flag
+    ///
+    /// This method requires the `blocking` feature to be enabled.
+    ///
+    /// # Examples
+    ///
+    /// ```ignore
+    /// let client = OnePassword::from_env()?
+    ///     .connect_blocking()?;
+    /// ```
+    #[cfg(feature = "blocking")]
+    pub fn connect_blocking(self) -> Result<OnePassword> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| Error::SdkError {
+                message: format!("failed to create runtime: {}", e),
+            })?
+            .block_on(self.connect())
+    }
+}
+
+/// 1Password client for retrieving secrets.
+///
+/// The client is thread-safe and can be shared across tasks via `Arc<OnePassword>`.
+/// It does NOT implement `Clone` to prevent accidental session duplication.
+///
+/// # Thread Safety
+///
+/// `OnePassword` is `Send + Sync`, allowing it to be used in async contexts
+/// and shared between threads.
+///
+/// # Examples
+///
+/// ```ignore
+/// use std::sync::Arc;
+/// use corteq_onepassword::{OnePassword, ExposeSecret};
+///
+/// #[tokio::main]
+/// async fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     // Create and share the client
+///     let client = Arc::new(OnePassword::from_env()?.connect().await?);
+///
+///     // Use in multiple tasks
+///     let client1 = Arc::clone(&client);
+///     let client2 = Arc::clone(&client);
+///
+///     let (secret1, secret2) = tokio::join!(
+///         client1.secret("op://vault/item/field1"),
+///         client2.secret("op://vault/item/field2"),
+///     );
+///
+///     Ok(())
+/// }
+/// ```
+pub struct OnePassword {
+    /// The underlying SDK client, protected by a mutex for thread safety.
+    client: Arc<Mutex<SdkClient>>,
+}
+
+// Explicitly implement Send + Sync
+// SAFETY: Access to SdkClient is synchronized via Mutex
+unsafe impl Send for OnePassword {}
+unsafe impl Sync for OnePassword {}
+
+impl OnePassword {
+    /// Create a builder using the `OP_SERVICE_ACCOUNT_TOKEN` environment variable.
+    ///
+    /// This is the recommended way to create a client in production, as it
+    /// avoids hardcoding tokens in source code.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::MissingAuthToken`] if the environment variable is not set
+    /// or is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```ignore
+    /// // Set OP_SERVICE_ACCOUNT_TOKEN in your environment
+    /// let client = OnePassword::from_env()?
+    ///     .connect()
+    ///     .await?;
+    /// ```
+    pub fn from_env() -> Result<OnePasswordBuilder> {
+        let token = std::env::var("OP_SERVICE_ACCOUNT_TOKEN").map_err(|_| Error::MissingAuthToken)?;
+
+        if token.is_empty() {
+            return Err(Error::MissingAuthToken);
+        }
+
+        Ok(OnePasswordBuilder::new(token))
+    }
+
+    /// Create a builder with an explicit service account token.
+    ///
+    /// Use this method for testing or when the token is provided through
+    /// a mechanism other than environment variables.
+    ///
+    /// # Security Note
+    ///
+    /// Avoid hardcoding tokens in source code. Prefer [`from_env()`](Self::from_env)
+    /// for production use.
+    ///
+    /// # Examples
+    ///
+    /// ```ignore
+    /// let token = std::env::var("CUSTOM_TOKEN_VAR")?;
+    /// let client = OnePassword::from_token(&token)
+    ///     .connect()
+    ///     .await?;
+    /// ```
+    pub fn from_token(token: impl Into<String>) -> OnePasswordBuilder {
+        OnePasswordBuilder::new(token)
+    }
+
+    /// Resolve a single secret by reference.
+    ///
+    /// # Arguments
+    ///
+    /// * `reference` - Secret reference in format `op://vault/item/field`
+    ///   or `op://vault/item/section/field`
+    ///
+    /// # Returns
+    ///
+    /// The secret value wrapped in [`SecretString`] for secure memory handling.
+    /// Use [`.expose_secret()`](ExposeSecret::expose_secret) to access the value.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidReference`] - The reference format is invalid
+    /// - [`Error::SecretNotFound`] - The secret doesn't exist
+    /// - [`Error::AccessDenied`] - No permission to access the vault
+    /// - [`Error::NetworkError`] - Connection issues
+    ///
+    /// # Examples
+    ///
+    /// ```ignore
+    /// use corteq_onepassword::{OnePassword, ExposeSecret};
+    ///
+    /// let client = OnePassword::from_env()?.connect().await?;
+    ///
+    /// let api_key = client.secret("op://prod/stripe/api-key").await?;
+    /// println!("API key length: {}", api_key.expose_secret().len());
+    /// ```
+    pub async fn secret(&self, reference: &str) -> Result<SecretString> {
+        // Validate reference format first
+        SecretReference::parse(reference)?;
+
+        #[cfg(feature = "tracing")]
+        tracing::debug!(reference = %reference, "resolving secret");
+
+        let client = self.client.lock().await;
+        let result = client.resolve_secret(reference);
+
+        #[cfg(feature = "tracing")]
+        if result.is_ok() {
+            tracing::debug!(reference = %reference, "secret resolved successfully");
+        }
+
+        result
+    }
+
+    /// Resolve multiple secrets in a batch.
+    ///
+    /// Secrets are returned in the same order as the input references.
+    /// The operation fails atomically - if any reference fails, none are returned.
+    ///
+    /// # Arguments
+    ///
+    /// * `references` - Slice of secret references to resolve
+    ///
+    /// # Returns
+    ///
+    /// A vector of [`SecretString`] values in the same order as input.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if any reference is invalid or cannot be resolved.
+    /// The error will indicate which reference failed.
+    ///
+    /// # Examples
+    ///
+    /// ```ignore
+    /// let secrets = client.secrets(&[
+    ///     "op://prod/database/host",
+    ///     "op://prod/database/username",
+    ///     "op://prod/database/password",
+    /// ]).await?;
+    ///
+    /// let host = secrets[0].expose_secret();
+    /// let user = secrets[1].expose_secret();
+    /// let pass = secrets[2].expose_secret();
+    /// ```
+    pub async fn secrets(&self, references: &[&str]) -> Result<Vec<SecretString>> {
+        // Validate all references first
+        for reference in references {
+            SecretReference::parse(reference)?;
+        }
+
+        if references.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        #[cfg(feature = "tracing")]
+        tracing::debug!(count = references.len(), "resolving batch of secrets");
+
+        let client = self.client.lock().await;
+        client.resolve_secrets_batch(references)
+    }
+
+    /// Resolve secrets with user-defined names.
+    ///
+    /// This method allows you to assign memorable names to secrets,
+    /// making your code more readable and decoupling it from specific
+    /// vault/item/field paths.
+    ///
+    /// # Arguments
+    ///
+    /// * `mappings` - Slice of (name, reference) tuples
+    ///
+    /// # Returns
+    ///
+    /// A [`SecretMap`] that can be accessed by name.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if any reference is invalid or cannot be resolved.
+    ///
+    /// # Examples
+    ///
+    /// ```ignore
+    /// let secrets = client.secrets_named(&[
+    ///     ("db_host", "op://prod/database/host"),
+    ///     ("db_user", "op://prod/database/username"),
+    ///     ("db_pass", "op://prod/database/password"),
+    /// ]).await?;
+    ///
+    /// let host = secrets.get("db_host").unwrap().expose_secret();
+    /// let user = secrets.get("db_user").unwrap().expose_secret();
+    /// let pass = secrets.get("db_pass").unwrap().expose_secret();
+    /// ```
+    pub async fn secrets_named(&self, mappings: &[(&str, &str)]) -> Result<SecretMap> {
+        let references: Vec<&str> = mappings.iter().map(|(_, r)| *r).collect();
+        let names: Vec<&str> = mappings.iter().map(|(n, _)| *n).collect();
+
+        let secrets = self.secrets(&references).await?;
+
+        Ok(SecretMap::from_pairs(
+            names.into_iter().zip(secrets),
+        ))
+    }
+}
+
+impl std::fmt::Debug for OnePassword {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OnePassword")
+            .field("connected", &true)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_onepassword_is_send_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<OnePassword>();
+    }
+
+    #[test]
+    fn test_builder_is_send() {
+        fn assert_send<T: Send>() {}
+        assert_send::<OnePasswordBuilder>();
+    }
+
+    #[test]
+    fn test_from_env_missing_var() {
+        // Temporarily unset the variable
+        let original = std::env::var("OP_SERVICE_ACCOUNT_TOKEN").ok();
+        std::env::remove_var("OP_SERVICE_ACCOUNT_TOKEN");
+
+        let result = OnePassword::from_env();
+        assert!(matches!(result, Err(Error::MissingAuthToken)));
+
+        // Restore if it was set
+        if let Some(val) = original {
+            std::env::set_var("OP_SERVICE_ACCOUNT_TOKEN", val);
+        }
+    }
+
+    #[test]
+    fn test_from_env_empty_var() {
+        let original = std::env::var("OP_SERVICE_ACCOUNT_TOKEN").ok();
+        std::env::set_var("OP_SERVICE_ACCOUNT_TOKEN", "");
+
+        let result = OnePassword::from_env();
+        assert!(matches!(result, Err(Error::MissingAuthToken)));
+
+        // Restore
+        match original {
+            Some(val) => std::env::set_var("OP_SERVICE_ACCOUNT_TOKEN", val),
+            None => std::env::remove_var("OP_SERVICE_ACCOUNT_TOKEN"),
+        }
+    }
+
+    #[test]
+    fn test_from_token_creates_builder() {
+        let builder = OnePassword::from_token("test-token");
+        // Just verify it doesn't panic - we can't inspect the token
+        let _ = builder.integration("test", "1.0");
+    }
+
+    #[test]
+    fn test_builder_integration_chaining() {
+        let builder = OnePassword::from_token("test-token")
+            .integration("my-app", "2.0.0");
+
+        // Verify chaining works
+        assert!(builder.integration_name.is_some());
+        assert!(builder.integration_version.is_some());
+    }
+}

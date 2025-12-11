@@ -1,0 +1,121 @@
+//! Safe Rust bindings to the 1Password SDK FFI.
+//!
+//! This module provides a safe interface over the raw FFI calls,
+//! handling JSON serialization and error mapping.
+
+use crate::error::{Error, Result};
+use crate::ffi::loader::NativeLibrary;
+use crate::ffi::protocol::*;
+use secrecy::{ExposeSecret, SecretString};
+use std::sync::Arc;
+
+/// SDK client wrapper providing safe access to 1Password operations.
+///
+/// This struct holds a client ID obtained from the SDK and provides
+/// methods for secret resolution.
+pub(crate) struct SdkClient {
+    /// The client ID returned by the SDK's init_client.
+    client_id: u64,
+
+    /// Reference to the loaded native library.
+    library: Arc<NativeLibrary>,
+}
+
+impl SdkClient {
+    /// Initialize a new SDK client session.
+    ///
+    /// # Arguments
+    ///
+    /// * `library` - The loaded native library
+    /// * `token` - The service account token
+    /// * `integration_name` - Name of the integration (for audit logs)
+    /// * `integration_version` - Version of the integration
+    ///
+    /// # Returns
+    ///
+    /// A new `SdkClient` on success, or an error if initialization fails.
+    pub fn init(
+        library: Arc<NativeLibrary>,
+        token: &SecretString,
+        integration_name: &str,
+        integration_version: &str,
+    ) -> Result<Self> {
+        let params = InitClientParams {
+            service_account_token: token.expose_secret().to_string(),
+            integration_name: integration_name.to_string(),
+            integration_version: integration_version.to_string(),
+        };
+
+        let config_json = serde_json::to_string(&params)?;
+
+        let client_id = library.init_client(&config_json)?;
+
+        Ok(Self { client_id, library })
+    }
+
+    /// Resolve a single secret reference.
+    ///
+    /// # Arguments
+    ///
+    /// * `reference` - The secret reference in `op://vault/item/field` format
+    ///
+    /// # Returns
+    ///
+    /// The secret value wrapped in `SecretString`.
+    pub fn resolve_secret(&self, reference: &str) -> Result<SecretString> {
+        let params = ResolveSecretParams {
+            secret_reference: reference.to_string(),
+        };
+
+        // Create SDK invocation with proper format (client_id is in the JSON payload)
+        let invocation = SdkInvocation::new(self.client_id, methods::SECRETS_RESOLVE, params);
+        let request_json = invocation.to_json()?;
+
+        let response_json = self.library.invoke_sync(&request_json)?;
+
+        // The SDK returns the secret value directly as a JSON string
+        let secret: String = serde_json::from_str(&response_json).map_err(|e| Error::SdkError {
+            message: format!("failed to parse secret response: {}", e),
+        })?;
+
+        Ok(SecretString::from(secret))
+    }
+
+    /// Resolve multiple secrets in a batch.
+    ///
+    /// # Arguments
+    ///
+    /// * `references` - The secret references to resolve
+    ///
+    /// # Returns
+    ///
+    /// A vector of secret values in the same order as the input references.
+    pub fn resolve_secrets_batch(&self, references: &[&str]) -> Result<Vec<SecretString>> {
+        if references.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // For now, resolve sequentially since batch API may vary by SDK version
+        // TODO: Use batch API when available
+        let mut secrets = Vec::with_capacity(references.len());
+        for reference in references {
+            secrets.push(self.resolve_secret(reference)?);
+        }
+        Ok(secrets)
+    }
+
+    /// Get the client ID (for debugging purposes).
+    #[allow(dead_code)]
+    pub fn client_id(&self) -> u64 {
+        self.client_id
+    }
+}
+
+impl Drop for SdkClient {
+    fn drop(&mut self) {
+        #[cfg(feature = "tracing")]
+        tracing::debug!(client_id = self.client_id, "releasing SDK client");
+
+        self.library.release_client(self.client_id);
+    }
+}

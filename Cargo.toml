@@ -1,0 +1,52 @@
+[package]
+name = "corteq-onepassword"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Secure 1Password SDK wrapper with FFI bindings for Rust applications"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/trendium-labs/corteq-onepassword"
+keywords = ["1password", "secrets", "security", "ffi"]
+categories = ["authentication", "api-bindings"]
+
+[lib]
+name = "corteq_onepassword"
+crate-type = ["lib"]
+
+[features]
+default = []
+blocking = ["tokio/rt-multi-thread"]
+tracing = ["dep:tracing"]
+
+[dependencies]
+# Security
+secrecy = { version = "0.10", features = ["serde"] }
+zeroize = { version = "1.8", features = ["derive"] }
+
+# Async runtime
+tokio = { version = "1", features = ["sync", "rt"] }
+
+# FFI loading
+libloading = "0.8"
+
+# Serialization (JSON-RPC)
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Error handling
+thiserror = "2"
+
+# Observability (optional)
+tracing = { version = "0.1", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tempfile = "3"
+
+[build-dependencies]
+reqwest = { version = "0.12", features = ["blocking", "rustls-tls", "json"] }
+sha2 = "0.10"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zip = "2"
