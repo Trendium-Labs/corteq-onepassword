@@ -42,20 +42,29 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Ok(secrets) => {
             println!("Database secrets retrieved successfully!");
 
-            // Access secrets by name
+            // Access secrets by name - never print actual values!
+            // In production, pass these directly to your database driver.
             if let Some(host) = secrets.get("host") {
-                println!("Host: {}", host.expose_secret());
+                println!("Host: [retrieved, {} chars]", host.expose_secret().len());
             }
             if let Some(port) = secrets.get("port") {
-                println!("Port: {}", port.expose_secret());
+                println!("Port: [retrieved, {} chars]", port.expose_secret().len());
             }
             if let Some(username) = secrets.get("username") {
-                println!("Username: {}", username.expose_secret());
+                println!("Username: [retrieved, {} chars]", username.expose_secret().len());
             }
-            // Never print passwords!
-            if secrets.get("password").is_some() {
-                println!("Password: [REDACTED]");
+            if let Some(password) = secrets.get("password") {
+                println!("Password: [retrieved, {} chars]", password.expose_secret().len());
             }
+
+            // Example: Use secrets securely (pass to driver, not logged)
+            // let pool = PgPool::connect_with(
+            //     PgConnectOptions::new()
+            //         .host(secrets.get("host").unwrap().expose_secret())
+            //         .port(secrets.get("port").unwrap().expose_secret().parse().unwrap())
+            //         .username(secrets.get("username").unwrap().expose_secret())
+            //         .password(secrets.get("password").unwrap().expose_secret())
+            // ).await?;
         }
         Err(e) => {
             eprintln!("Failed to retrieve secrets: {}", e);

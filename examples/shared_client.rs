@@ -40,13 +40,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // Spawn multiple concurrent tasks
     let task1 = tokio::spawn(async move {
         println!("Task 1: Fetching secret...");
-        let result = client1.secret("op://IT/GitHubi/username").await;
+        let result = client1.secret("op://IT/GitHub/username").await;
         match result {
+            // Never print actual secret values - only metadata like length
             Ok(secret) => println!(
                 "Task 1: Got secret ({} chars)",
                 secret.expose_secret().len()
             ),
-            Err(e) => println!("Task 1: Error - {}", e),
+            Err(e) => eprintln!("Task 1: Error - {}", e),
         }
     });
 
@@ -58,7 +59,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 "Task 2: Got secret ({} chars)",
                 secret.expose_secret().len()
             ),
-            Err(e) => println!("Task 2: Error - {}", e),
+            Err(e) => eprintln!("Task 2: Error - {}", e),
         }
     });
 
@@ -70,7 +71,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 "Task 3: Got secret ({} chars)",
                 secret.expose_secret().len()
             ),
-            Err(e) => println!("Task 3: Error - {}", e),
+            Err(e) => eprintln!("Task 3: Error - {}", e),
         }
     });
 
