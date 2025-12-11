@@ -1,6 +1,7 @@
 //! Client initialization and connection tests.
 
 use corteq_onepassword::{Error, OnePassword};
+use serial_test::serial;
 
 /// Helper to check if integration tests should run.
 fn should_run_integration_tests() -> bool {
@@ -18,6 +19,7 @@ macro_rules! skip_if_no_token {
 }
 
 #[test]
+#[serial]
 fn test_from_env_returns_error_when_no_token() {
     // Temporarily remove the token
     let original = std::env::var("OP_SERVICE_ACCOUNT_TOKEN").ok();
@@ -33,6 +35,7 @@ fn test_from_env_returns_error_when_no_token() {
 }
 
 #[test]
+#[serial]
 fn test_from_env_returns_error_when_empty_token() {
     let original = std::env::var("OP_SERVICE_ACCOUNT_TOKEN").ok();
     std::env::set_var("OP_SERVICE_ACCOUNT_TOKEN", "");

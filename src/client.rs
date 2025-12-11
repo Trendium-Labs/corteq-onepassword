@@ -446,6 +446,7 @@ impl std::fmt::Debug for OnePassword {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serial_test::serial;
 
     #[test]
     fn test_onepassword_is_send_sync() {
@@ -460,6 +461,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn test_from_env_missing_var() {
         // Temporarily unset the variable
         let original = std::env::var("OP_SERVICE_ACCOUNT_TOKEN").ok();
@@ -475,6 +477,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn test_from_env_empty_var() {
         let original = std::env::var("OP_SERVICE_ACCOUNT_TOKEN").ok();
         std::env::set_var("OP_SERVICE_ACCOUNT_TOKEN", "");
