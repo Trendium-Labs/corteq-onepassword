@@ -375,7 +375,8 @@ impl NativeLibrary {
 
     /// Poll a future until it's ready using a blocking approach.
     ///
-    /// Uses an atomic flag and a callback to detect when the future is ready.
+    /// Uses a local atomic and the callback_data parameter to avoid race conditions
+    /// when multiple threads call this method simultaneously.
     fn poll_future_blocking(&self, future_handle: *mut c_void) {
         use std::sync::atomic::{AtomicI8, Ordering};
 
@@ -383,29 +384,34 @@ impl NativeLibrary {
         const POLL_READY: i8 = 0;
         const POLL_MAYBE_READY: i8 = 1;
 
-        // Use a static atomic to receive the poll result from the callback
-        // This is safe because we only poll one future at a time (single-threaded blocking)
-        static POLL_RESULT: AtomicI8 = AtomicI8::new(-1);
+        // Use local atomic for thread safety - each call gets its own storage
+        // This fixes the race condition (CWE-362) from using a shared static
+        let poll_result = AtomicI8::new(-1);
 
-        // Callback that stores the poll code in the atomic
-        extern "C" fn poll_callback(_callback_data: usize, poll_code: i8) {
-            POLL_RESULT.store(poll_code, Ordering::SeqCst);
+        // Callback that stores the poll code via the callback_data pointer
+        extern "C" fn poll_callback(callback_data: usize, poll_code: i8) {
+            // SAFETY: callback_data is a valid pointer to AtomicI8 on the caller's stack
+            let result_ptr = callback_data as *const AtomicI8;
+            unsafe { (*result_ptr).store(poll_code, Ordering::SeqCst) };
         }
 
         loop {
             // Reset the poll result
-            POLL_RESULT.store(-1, Ordering::SeqCst);
+            poll_result.store(-1, Ordering::SeqCst);
+
+            // Pass pointer to local atomic as callback_data
+            let callback_data = &poll_result as *const AtomicI8 as usize;
 
             // Poll the future
-            // SAFETY: future_handle is valid, callback is valid
+            // SAFETY: future_handle is valid, callback is valid, callback_data points to valid stack memory
             unsafe {
-                (self.future_poll_rust_buffer)(future_handle, poll_callback, 0);
+                (self.future_poll_rust_buffer)(future_handle, poll_callback, callback_data);
             }
 
             // Wait for the callback to be called
             // The callback is called synchronously or from another thread
             loop {
-                let result = POLL_RESULT.load(Ordering::SeqCst);
+                let result = poll_result.load(Ordering::SeqCst);
                 if result >= 0 {
                     if result == POLL_READY {
                         return; // Future is ready
