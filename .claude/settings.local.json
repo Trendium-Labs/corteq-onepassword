@@ -51,7 +51,12 @@
       "WebFetch(domain:raw.githubusercontent.com)",
       "Bash(ls:*)",
       "Bash(nm:*)",
-      "WebFetch(domain:mozilla.github.io)"
+      "WebFetch(domain:mozilla.github.io)",
+      "WebFetch(domain:api.github.com)",
+      "Bash(cargo audit:*)",
+      "Bash(grep:*)",
+      "Bash(git lfs track:*)",
+      "Bash(chmod:*)"
     ],
     "deny": [
       "Bash(cargo run:*)"
