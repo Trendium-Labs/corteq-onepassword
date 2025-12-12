@@ -582,11 +582,242 @@ pub(crate) fn load_library() -> Result<Arc<NativeLibrary>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serial_test::serial;
+
+    // ==========================================================================
+    // Unit tests (no credentials needed)
+    // ==========================================================================
 
     #[test]
     fn test_library_filename_format() {
         let name = library_filename();
         assert!(name.starts_with("libop_uniffi_core"));
         assert!(name.ends_with(".so") || name.ends_with(".dylib"));
+    }
+
+    #[test]
+    fn test_find_library_path_finds_bundled() {
+        let path = find_library_path().expect("should find bundled library");
+        assert!(path.exists(), "library path should exist: {:?}", path);
+        assert!(
+            path.to_string_lossy().contains("libop_uniffi_core"),
+            "path should contain library name"
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn test_load_library_loads_all_symbols() {
+        let library = load_library().expect("should load library");
+        // If we got here, all FFI symbols were resolved successfully
+        assert!(Arc::strong_count(&library) >= 1);
+    }
+
+    #[test]
+    fn test_native_library_is_send_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<NativeLibrary>();
+    }
+
+    #[test]
+    fn test_native_library_load_from_bundled_path() {
+        let path = find_library_path().unwrap();
+        let library = NativeLibrary::load(&path).expect("should load from bundled path");
+        // Verify library is usable (we can't call functions without a token)
+        let _ = &library;
+    }
+
+    #[test]
+    #[serial]
+    fn test_find_library_path_with_invalid_env_var() {
+        let original = std::env::var("ONEPASSWORD_LIB_PATH").ok();
+
+        // Set to non-existent path
+        // SAFETY: This test is serialized to avoid race conditions
+        unsafe {
+            std::env::set_var("ONEPASSWORD_LIB_PATH", "/nonexistent/path/libop_uniffi_core.so");
+        }
+        let result = find_library_path();
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(err.to_string().contains("non-existent"));
+
+        // Restore
+        // SAFETY: This test is serialized to avoid race conditions
+        unsafe {
+            match original {
+                Some(val) => std::env::set_var("ONEPASSWORD_LIB_PATH", val),
+                None => std::env::remove_var("ONEPASSWORD_LIB_PATH"),
+            }
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn test_find_library_path_with_wrong_filename() {
+        let original = std::env::var("ONEPASSWORD_LIB_PATH").ok();
+
+        // Set to a file that exists but has wrong name
+        // SAFETY: This test is serialized to avoid race conditions
+        unsafe {
+            std::env::set_var("ONEPASSWORD_LIB_PATH", "/etc/passwd");
+        }
+        let result = find_library_path();
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(err.to_string().contains("must point to"));
+
+        // Restore
+        // SAFETY: This test is serialized to avoid race conditions
+        unsafe {
+            match original {
+                Some(val) => std::env::set_var("ONEPASSWORD_LIB_PATH", val),
+                None => std::env::remove_var("ONEPASSWORD_LIB_PATH"),
+            }
+        }
+    }
+
+    // ==========================================================================
+    // Integration tests (require OP_SERVICE_ACCOUNT_TOKEN)
+    // ==========================================================================
+
+    fn get_test_token() -> Option<String> {
+        std::env::var("OP_SERVICE_ACCOUNT_TOKEN").ok()
+    }
+
+    #[test]
+    #[ignore = "requires OP_SERVICE_ACCOUNT_TOKEN"]
+    fn test_init_client_with_valid_token() {
+        let token = get_test_token().expect("OP_SERVICE_ACCOUNT_TOKEN required");
+        let library = load_library().expect("should load library");
+
+        // Build the init config JSON (same structure as protocol.rs)
+        let config = serde_json::json!({
+            "serviceAccountToken": token,
+            "programmingLanguage": "Rust",
+            "sdkVersion": "0030201",
+            "integrationName": "test-loader",
+            "integrationVersion": "0.1.0",
+            "requestLibraryName": "reqwest",
+            "requestLibraryVersion": "0.11",
+            "os": std::env::consts::OS,
+            "osVersion": "0.0.0",
+            "architecture": std::env::consts::ARCH
+        });
+
+        let config_json = serde_json::to_string(&config).unwrap();
+        let client_id = library.init_client(&config_json).expect("should init client");
+
+        // Client ID should be a valid numeric string
+        assert!(!client_id.is_empty(), "client_id should not be empty");
+        assert!(
+            client_id.parse::<u64>().is_ok(),
+            "client_id should be numeric: {}",
+            client_id
+        );
+
+        // Clean up
+        library.release_client(&client_id);
+    }
+
+    #[test]
+    #[ignore = "requires OP_SERVICE_ACCOUNT_TOKEN"]
+    fn test_init_client_with_invalid_token() {
+        let library = load_library().expect("should load library");
+
+        // Use an invalid token format
+        let config = serde_json::json!({
+            "serviceAccountToken": "invalid-token-12345",
+            "programmingLanguage": "Rust",
+            "sdkVersion": "0030201",
+            "integrationName": "test-loader",
+            "integrationVersion": "0.1.0",
+            "requestLibraryName": "reqwest",
+            "requestLibraryVersion": "0.11",
+            "os": std::env::consts::OS,
+            "osVersion": "0.0.0",
+            "architecture": std::env::consts::ARCH
+        });
+
+        let config_json = serde_json::to_string(&config).unwrap();
+        let result = library.init_client(&config_json);
+
+        assert!(result.is_err(), "should fail with invalid token");
+    }
+
+    #[test]
+    #[ignore = "requires OP_SERVICE_ACCOUNT_TOKEN and TEST_SECRET_REF"]
+    fn test_invoke_sync_resolves_secret() {
+        let token = get_test_token().expect("OP_SERVICE_ACCOUNT_TOKEN required");
+        let secret_ref =
+            std::env::var("TEST_SECRET_REF").expect("TEST_SECRET_REF required");
+        let library = load_library().expect("should load library");
+
+        // Initialize client
+        let config = serde_json::json!({
+            "serviceAccountToken": token,
+            "programmingLanguage": "Rust",
+            "sdkVersion": "0030201",
+            "integrationName": "test-loader",
+            "integrationVersion": "0.1.0",
+            "requestLibraryName": "reqwest",
+            "requestLibraryVersion": "0.11",
+            "os": std::env::consts::OS,
+            "osVersion": "0.0.0",
+            "architecture": std::env::consts::ARCH
+        });
+        let config_json = serde_json::to_string(&config).unwrap();
+        let client_id_str = library.init_client(&config_json).unwrap();
+        let client_id: u64 = client_id_str.parse().unwrap();
+
+        // Build invocation JSON
+        let invocation = serde_json::json!({
+            "invocation": {
+                "clientId": client_id,
+                "parameters": {
+                    "name": "SecretsResolve",
+                    "parameters": {
+                        "secret_reference": secret_ref
+                    }
+                }
+            }
+        });
+        let request_json = serde_json::to_string(&invocation).unwrap();
+
+        // Invoke
+        let response = library.invoke_sync(&request_json).expect("should resolve secret");
+        assert!(!response.is_empty(), "response should not be empty");
+
+        // Clean up
+        library.release_client(&client_id_str);
+    }
+
+    #[test]
+    #[ignore = "requires OP_SERVICE_ACCOUNT_TOKEN"]
+    fn test_release_client_succeeds() {
+        let token = get_test_token().expect("OP_SERVICE_ACCOUNT_TOKEN required");
+        let library = load_library().expect("should load library");
+
+        // Initialize client
+        let config = serde_json::json!({
+            "serviceAccountToken": token,
+            "programmingLanguage": "Rust",
+            "sdkVersion": "0030201",
+            "integrationName": "test-loader",
+            "integrationVersion": "0.1.0",
+            "requestLibraryName": "reqwest",
+            "requestLibraryVersion": "0.11",
+            "os": std::env::consts::OS,
+            "osVersion": "0.0.0",
+            "architecture": std::env::consts::ARCH
+        });
+        let config_json = serde_json::to_string(&config).unwrap();
+        let client_id = library.init_client(&config_json).unwrap();
+
+        // Release should not panic
+        library.release_client(&client_id);
+
+        // Releasing again should be safe (idempotent or no-op)
+        library.release_client(&client_id);
     }
 }

@@ -2,35 +2,34 @@
 
 ## Overview
 
-This crate includes two types of tests:
-
-- **Unit tests** - Run without external dependencies, test parsing and error handling
-- **Integration tests** - Require a valid 1Password service account token to test actual secret resolution
+This crate includes unit and integration tests.
+Unit tests run without external dependencies, test parsing, error handling, and FFI layer.
+The integration tests rRequire a valid 1Password service account token to test actual SDK operations
 
 ## Prerequisites
 
-### For Unit Tests
+### Unit Tests
 
 No setup required. Unit tests run automatically with:
 
 ```bash
-cargo test
+cargo test --lib
 ```
 
-### For Integration Tests
+### Integration Tests
 
-1. **Create a 1Password Service Account**
+1. **Create a 1Password service account**
 
    - Go to your 1Password account settings
    - Create a new service account
    - Note: Personal account tokens are NOT supported
 
-2. **Set Up a Test Vault**
+2. **Set up a test vault**
 
    - Create or use an existing vault (e.g., "Development")
    - Grant the service account access to this vault
 
-3. **Create a Test Item**
+3. **Create a test item**
    - Create an item in the vault with a known field value
    - Example: Create a "test-secret" item with a "password" field
 
@@ -47,81 +46,178 @@ cargo test
 ### Example Setup
 
 ```bash
-export OP_SERVICE_ACCOUNT_TOKEN="ops_.."
-export TEST_SECRET_REF="op://vault/item/field"
-export TEST_SECRET_VALUE="some-secret-value"  # Optional
+export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
+export TEST_SECRET_REF="op://Development/test-secret/password"
+export TEST_SECRET_VALUE="expected-value"  # Optional
 ```
 
 ## Running Tests
 
-### Unit Tests Only
+### Unit Tests (No credentials needed)
 
 ```bash
-cargo test
+# Run all unit tests
+cargo test --lib
+
+# Run specific module tests
+cargo test --lib client::tests
+cargo test --lib error::tests
+cargo test --lib secret::tests
+cargo test --lib ffi::loader::tests
+cargo test --lib ffi::bindings::tests
+cargo test --lib ffi::protocol::tests
+cargo test --lib ffi::uniffi_types::tests
+
+# Run with verbose output
+cargo test --lib -- --nocapture
 ```
 
-### All Tests (Including Integration)
+### Integration Tests (credentials required)
 
 ```bash
-cargo test -- --include-ignored
-```
+# Set environment variables first
+export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
+export TEST_SECRET_REF="op://Vault/Item/field"
 
-### Integration Tests Only
+# Run integration tests only (ignored by default)
+cargo test --lib -- --ignored
 
-```bash
+# Run ALL tests (unit + integration)
+cargo test --lib -- --include-ignored
+
+# Run external integration tests (tests/ directory)
 cargo test --test integration -- --ignored
 ```
 
-### With All Features
+### Feature-specific tests
 
 ```bash
-cargo test --all-features
+# Test with blocking feature
+cargo test --lib --features blocking
+
+# Test with tracing feature
+cargo test --lib --features tracing
+
+# Test with all features
+cargo test --lib --all-features
+
+# All features + integration tests
+cargo test --lib --all-features -- --include-ignored
 ```
 
-### With All Features and Integration Tests
+## Code Coverage
+
+### Setup
 
 ```bash
-cargo test --all-features -- --include-ignored
+# Install cargo-llvm-cov
+cargo install cargo-llvm-cov
 ```
 
-### Verbose Output
+### Running Coverage
+
+**Important:** Use `--ignore-filename-regex` to exclude test code from coverage metrics.
+Without this flag, `#[ignore]` integration tests count as "missed lines" and artificially lower coverage.
 
 ```bash
-cargo test -- --nocapture
+# Run coverage on unit tests (recommended)
+cargo llvm-cov --lib --ignore-filename-regex='mod tests'
+
+# Run coverage including integration tests (credentials required)
+# Note: Use --include-ignored to run BOTH unit AND integration tests
+# Using just --ignored runs ONLY integration tests (skips unit tests!)
+cargo llvm-cov --lib --ignore-filename-regex='mod tests' -- --include-ignored
+
+# Generate HTML report
+cargo llvm-cov --lib --ignore-filename-regex='mod tests' --html
+# View at: target/llvm-cov/html/index.html
+
+# Show text summary with line details
+cargo llvm-cov --lib --ignore-filename-regex='mod tests' --text
 ```
 
-## Test Categories
+### Understanding the Coverage Report
 
-### `integration/client_tests.rs`
+When you run `cargo llvm-cov`, you'll see a table like this:
 
-Tests client initialization and connection:
+```
+Filename        Regions  Missed Regions  Cover  Functions  Missed Functions  Executed  Lines  Missed Lines  Cover  Branches  Missed Branches  Cover
+client.rs           258             102  60.5%         29                11    62.1%    151            55  63.6%         0                0      -
+```
 
-| Test                                           | Requires Token | Description                                      |
-| ---------------------------------------------- | -------------- | ------------------------------------------------ |
-| `test_from_env_returns_error_when_no_token`    | No             | Verifies error when token missing                |
-| `test_from_env_returns_error_when_empty_token` | No             | Verifies error for empty token                   |
-| `test_from_token_creates_builder`              | No             | Tests builder creation                           |
-| `test_connect_with_valid_token`                | Yes            | Tests successful connection                      |
-| `test_connect_with_invalid_token`              | Yes            | Tests auth failure handling                      |
-| `test_client_is_send_sync`                     | Yes            | Verifies thread safety                           |
-| `test_connect_blocking`                        | Yes            | Tests blocking API (requires `blocking` feature) |
+#### What Each Column Means
 
-### `integration/secret_tests.rs`
+| Column | Description |
+|--------|-------------|
+| **Regions** | Smallest trackable code units (blocks without branches). More granular than lines. |
+| **Missed Regions** | Regions never executed during tests. |
+| **Functions** | Total functions/methods in the file. |
+| **Missed Functions** | Functions never called during tests. |
+| **Lines** | Source code lines (most intuitive metric). |
+| **Missed Lines** | Lines never executed during tests. |
+| **Branches** | Decision points (if/else, match arms). Shows "-" when unavailable. |
 
-Tests secret reference parsing and resolution:
+#### Which Metric to Focus On
 
-| Test                                      | Requires Token | Description                            |
-| ----------------------------------------- | -------------- | -------------------------------------- |
-| `test_parse_simple_reference`             | No             | Parses `op://vault/item/field`         |
-| `test_parse_reference_with_section`       | No             | Parses `op://vault/item/section/field` |
-| `test_parse_reference_with_special_chars` | No             | Handles special characters             |
-| `test_parse_invalid_reference_*`          | No             | Validates error cases                  |
-| `test_resolve_single_secret`              | Yes            | Resolves a single secret               |
-| `test_resolve_batch_secrets`              | Yes            | Resolves multiple secrets              |
-| `test_resolve_named_secrets`              | Yes            | Tests named secret mapping             |
-| `test_concurrent_secret_resolution`       | Yes            | Tests thread-safe access               |
+- **Lines**: Start here - "did this code run?"
+- **Functions**: High-level view - "did we call this at all?"
+- **Regions**: Fine-grained - useful when one line has multiple statements
+- **Branches**: Decision coverage - "did we test both if and else?"
 
-## Troubleshooting
+### What To Do With Missed Code
+
+#### Is it dead code?
+
+If a function shows 0% coverage:
+
+| Possibility | Action |
+|-------------|--------|
+| Dead code | Safe to remove |
+| Future feature | Document why it exists |
+| Feature-gated | Run tests with `--all-features` |
+| Error handler | Keep it, hard to trigger but important |
+
+#### Is it error handling?
+
+Error paths often have low coverage. Options:
+
+- Write tests that deliberately trigger errors
+- Use mocks to simulate failure conditions
+- Accept lower coverage for truly exceptional cases
+
+#### Is it integration-only code?
+
+Code requiring external dependencies (APIs, databases):
+
+- Write integration tests with `#[ignore]` attribute
+- Run `cargo llvm-cov --lib -- --ignored` with credentials
+- Accept lower unit test coverage if integration tests verify it
+
+#### Common patterns
+
+| Pattern | Recommendation |
+|---------|----------------|
+| Unused `pub` function | Consider making private or removing |
+| `impl Debug/Display` | Usually fine to leave untested |
+| Match arm never hit | Verify it's reachable; if not, use `unreachable!()` |
+| `From` impl never triggered | Write test that triggers the conversion |
+
+### Coverage Targets
+
+| Target | Use Case |
+|--------|----------|
+| **80%+ lines** | Good baseline for most projects |
+| **90%+ lines** | High confidence |
+| **100%** | Often impractical; diminishing returns |
+
+### When Low Coverage Is Acceptable
+
+- Generated code (FFI bindings, macros)
+- Panic handlers and `unreachable!()` branches
+- Platform-specific code (tested on other platforms)
+- Debug-only code (`#[cfg(debug_assertions)]`)
+
+## Need help?
 
 ### "Skipping: OP_SERVICE_ACCOUNT_TOKEN not set"
 
@@ -166,8 +262,16 @@ env:
   TEST_SECRET_REF: "op://CI/test-secret/password"
 
 steps:
-  - name: Run tests
-    run: cargo test --all-features -- --include-ignored
+  - name: Run unit tests
+    run: cargo test --lib
+
+  - name: Run integration tests
+    run: cargo test --lib -- --ignored
+
+  - name: Generate coverage report
+    run: |
+      cargo install cargo-llvm-cov
+      cargo llvm-cov --lib --html
 ```
 
 **Security Note**: Never commit tokens to source control. Use CI secrets management.
