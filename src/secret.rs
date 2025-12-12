@@ -8,6 +8,10 @@ use secrecy::SecretString;
 use std::collections::HashMap;
 use std::fmt;
 
+/// Maximum length for a secret reference component (vault, item, section, field).
+/// Prevents memory exhaustion from extremely long references.
+const MAX_COMPONENT_LEN: usize = 256;
+
 /// A parsed 1Password secret reference.
 ///
 /// Secret references follow the format `op://vault/item/field` or
@@ -84,12 +88,22 @@ impl SecretReference {
 
         let parts: Vec<&str> = path.split('/').collect();
 
-        // Validate each part is non-empty
+        // Validate each part is non-empty and within length limits
         for (i, part) in parts.iter().enumerate() {
             if part.is_empty() {
                 return Err(Error::InvalidReference {
                     reference: reference.to_string(),
                     reason: format!("empty component at position {}", i + 1),
+                });
+            }
+            if part.len() > MAX_COMPONENT_LEN {
+                return Err(Error::InvalidReference {
+                    reference: reference.to_string(),
+                    reason: format!(
+                        "component at position {} exceeds maximum length of {} bytes",
+                        i + 1,
+                        MAX_COMPONENT_LEN
+                    ),
                 });
             }
         }
@@ -305,6 +319,19 @@ mod tests {
     fn test_parse_empty_component() {
         let result = SecretReference::parse("op://vault//field");
         assert!(matches!(result, Err(Error::InvalidReference { .. })));
+    }
+
+    #[test]
+    fn test_parse_component_too_long() {
+        let long_vault = "x".repeat(257);
+        let reference = format!("op://{}/item/field", long_vault);
+        let result = SecretReference::parse(&reference);
+        assert!(matches!(result, Err(Error::InvalidReference { .. })));
+
+        // Verify error message mentions length
+        if let Err(Error::InvalidReference { reason, .. }) = result {
+            assert!(reason.contains("exceeds maximum length"));
+        }
     }
 
     #[test]
