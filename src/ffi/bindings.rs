@@ -92,14 +92,23 @@ impl SdkClient {
         let invocation = SdkInvocation::new(self.client_id, methods::SECRETS_RESOLVE, params);
         let request_json = invocation.to_json()?;
 
-        let response_json = self.library.invoke_sync(&request_json)?;
+        let mut response_json = self.library.invoke_sync(&request_json)?;
 
-        // The SDK returns the secret value directly as a JSON string
-        let secret: String = serde_json::from_str(&response_json).map_err(|e| Error::SdkError {
+        // Parse the secret from JSON response
+        let parse_result: std::result::Result<String, _> = serde_json::from_str(&response_json);
+
+        // Zeroize response_json immediately after parsing (contains secret in plaintext)
+        response_json.zeroize();
+
+        let mut secret = parse_result.map_err(|e| Error::SdkError {
             message: format!("failed to parse secret response: {e}"),
         })?;
 
-        Ok(SecretString::from(secret))
+        // Convert to SecretString and zeroize the intermediate string
+        let result = SecretString::from(secret.clone());
+        secret.zeroize();
+
+        Ok(result)
     }
 
     /// Resolve multiple secrets in a batch.
