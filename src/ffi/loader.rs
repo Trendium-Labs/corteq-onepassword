@@ -479,11 +479,19 @@ impl NativeLibrary {
 
 /// Find the library path.
 ///
-/// This looks for the library in the following locations:
+/// This looks for the library in the following locations (in order):
 /// 1. Path specified by `ONEPASSWORD_LIB_PATH` environment variable
 /// 2. Bundled library in `src/libs/{platform}/`
 /// 3. Build output directory (`OUT_DIR/lib/`) for PyPI download fallback
-/// 4. System library paths (`/usr/local/lib`, `/usr/lib`)
+/// 4. System library paths (`/usr/local/lib`, `/usr/lib`) - **only if
+///    `ONEPASSWORD_ALLOW_SYSTEM_LIB=1` is set** (disabled by default for security)
+///
+/// # Security
+///
+/// System path searching is disabled by default to prevent library hijacking attacks
+/// (CWE-426). If an attacker has write access to system library directories, they could
+/// substitute a malicious library. Use `ONEPASSWORD_ALLOW_SYSTEM_LIB=1` only if you
+/// trust the system library paths on your deployment target.
 pub(crate) fn find_library_path() -> Result<PathBuf> {
     // Check environment variable override
     if let Ok(path_str) = std::env::var("ONEPASSWORD_LIB_PATH") {
@@ -537,19 +545,24 @@ pub(crate) fn find_library_path() -> Result<PathBuf> {
         return Ok(out_dir_lib);
     }
 
-    // Try common system paths
-    let system_paths = [PathBuf::from("/usr/local/lib"), PathBuf::from("/usr/lib")];
+    // Try common system paths - only if explicitly allowed (CWE-426 mitigation)
+    // This is disabled by default to prevent library hijacking attacks
+    if std::env::var("ONEPASSWORD_ALLOW_SYSTEM_LIB").is_ok() {
+        let system_paths = [PathBuf::from("/usr/local/lib"), PathBuf::from("/usr/lib")];
 
-    for dir in &system_paths {
-        let path = dir.join(&lib_name);
-        if path.exists() {
-            return Ok(path);
+        for dir in &system_paths {
+            let path = dir.join(&lib_name);
+            if path.exists() {
+                return Ok(path);
+            }
         }
     }
 
     Err(Error::LibraryLoadError {
         message: format!(
-            "could not find {lib_name}. Set ONEPASSWORD_LIB_PATH or rebuild the crate."
+            "could not find {lib_name}. Set ONEPASSWORD_LIB_PATH to a custom path, \
+             rebuild the crate with bundled libraries, or set ONEPASSWORD_ALLOW_SYSTEM_LIB=1 \
+             to search system paths (not recommended for security reasons)."
         ),
     })
 }

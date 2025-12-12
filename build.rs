@@ -81,6 +81,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=ONEPASSWORD_LIB_PATH");
     println!("cargo:rerun-if-env-changed=ONEPASSWORD_SKIP_DOWNLOAD");
+    println!("cargo:rerun-if-env-changed=ONEPASSWORD_ALLOW_SYSTEM_LIB");
 
     // Get target platform info
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_else(|_| "unknown".to_string());
