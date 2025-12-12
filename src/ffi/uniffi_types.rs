@@ -165,3 +165,195 @@ pub const CALL_ERROR: i8 = 1;
 
 /// Call panicked.
 pub const CALL_PANIC: i8 = 2;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ==========================================================================
+    // RustBuffer tests
+    // ==========================================================================
+
+    #[test]
+    fn test_rustbuffer_empty_is_empty() {
+        let buf = RustBuffer::empty();
+        assert!(buf.is_empty());
+        assert!(buf.data.is_null());
+        assert_eq!(buf.len, 0);
+        assert_eq!(buf.capacity, 0);
+    }
+
+    #[test]
+    fn test_rustbuffer_null_data_is_empty() {
+        let buf = RustBuffer {
+            capacity: 10,
+            len: 5,
+            data: std::ptr::null_mut(),
+        };
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn test_rustbuffer_zero_len_is_empty() {
+        let mut data = [1u8, 2, 3];
+        let buf = RustBuffer {
+            capacity: 3,
+            len: 0,
+            data: data.as_mut_ptr(),
+        };
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn test_rustbuffer_with_data_not_empty() {
+        let mut data = [1u8, 2, 3];
+        let buf = RustBuffer {
+            capacity: 3,
+            len: 3,
+            data: data.as_mut_ptr(),
+        };
+        assert!(!buf.is_empty());
+    }
+
+    #[test]
+    fn test_rustbuffer_as_slice_empty() {
+        let buf = RustBuffer::empty();
+        // SAFETY: Test with empty buffer
+        let slice = unsafe { buf.as_slice() };
+        assert!(slice.is_empty());
+    }
+
+    #[test]
+    fn test_rustbuffer_as_slice_valid() {
+        let mut data = [1u8, 2, 3, 4, 5];
+        let buf = RustBuffer {
+            capacity: 5,
+            len: 3,
+            data: data.as_mut_ptr(),
+        };
+        // SAFETY: data is valid and len <= capacity
+        let slice = unsafe { buf.as_slice() };
+        assert_eq!(slice, &[1, 2, 3]);
+    }
+
+    #[test]
+    fn test_rustbuffer_as_slice_negative_len() {
+        let mut data = [1u8, 2, 3];
+        let buf = RustBuffer {
+            capacity: 3,
+            len: -1,
+            data: data.as_mut_ptr(),
+        };
+        // SAFETY: Invalid len should return empty slice
+        let slice = unsafe { buf.as_slice() };
+        assert!(slice.is_empty());
+    }
+
+    #[test]
+    fn test_rustbuffer_as_slice_len_exceeds_capacity() {
+        let mut data = [1u8, 2, 3];
+        let buf = RustBuffer {
+            capacity: 3,
+            len: 10,
+            data: data.as_mut_ptr(),
+        };
+        // SAFETY: len > capacity should return empty slice
+        let slice = unsafe { buf.as_slice() };
+        assert!(slice.is_empty());
+    }
+
+    #[test]
+    fn test_rustbuffer_debug_impl() {
+        let buf = RustBuffer::empty();
+        let debug_str = format!("{:?}", buf);
+        assert!(debug_str.contains("RustBuffer"));
+    }
+
+    // ==========================================================================
+    // RustCallStatus tests
+    // ==========================================================================
+
+    #[test]
+    fn test_call_status_new_is_success() {
+        let status = RustCallStatus::new();
+        assert!(status.is_success());
+        assert!(!status.is_error());
+        assert!(!status.is_panic());
+        assert_eq!(status.code, CALL_SUCCESS);
+    }
+
+    #[test]
+    fn test_call_status_default_is_success() {
+        let status = RustCallStatus::default();
+        assert!(status.is_success());
+        assert_eq!(status.code, CALL_SUCCESS);
+    }
+
+    #[test]
+    fn test_call_status_is_error() {
+        let mut status = RustCallStatus::new();
+        status.code = CALL_ERROR;
+        assert!(!status.is_success());
+        assert!(status.is_error());
+        assert!(!status.is_panic());
+    }
+
+    #[test]
+    fn test_call_status_is_panic() {
+        let mut status = RustCallStatus::new();
+        status.code = CALL_PANIC;
+        assert!(!status.is_success());
+        assert!(!status.is_error());
+        assert!(status.is_panic());
+    }
+
+    #[test]
+    fn test_call_status_error_buf_on_error() {
+        let mut status = RustCallStatus::new();
+        status.code = CALL_ERROR;
+        // Initialize error_buf with an empty RustBuffer
+        status.error_buf = MaybeUninit::new(RustBuffer::empty());
+
+        // SAFETY: code indicates error, so error_buf is initialized
+        let error_buf = unsafe { status.error_buf() };
+        assert!(error_buf.is_empty());
+    }
+
+    #[test]
+    fn test_call_status_take_error_buf() {
+        let mut status = RustCallStatus::new();
+        status.code = CALL_ERROR;
+        // Initialize error_buf with an empty RustBuffer
+        status.error_buf = MaybeUninit::new(RustBuffer::empty());
+
+        // SAFETY: code indicates error, so error_buf is initialized
+        let error_buf = unsafe { status.take_error_buf() };
+        assert!(error_buf.is_empty());
+    }
+
+    // ==========================================================================
+    // Constants tests
+    // ==========================================================================
+
+    #[test]
+    fn test_status_constants() {
+        assert_eq!(CALL_SUCCESS, 0);
+        assert_eq!(CALL_ERROR, 1);
+        assert_eq!(CALL_PANIC, 2);
+    }
+
+    // ==========================================================================
+    // ForeignBytes tests
+    // ==========================================================================
+
+    #[test]
+    fn test_foreign_bytes_debug_impl() {
+        let data = [1u8, 2, 3];
+        let fb = ForeignBytes {
+            len: 3,
+            data: data.as_ptr(),
+        };
+        let debug_str = format!("{:?}", fb);
+        assert!(debug_str.contains("ForeignBytes"));
+    }
+}

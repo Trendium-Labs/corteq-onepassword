@@ -63,7 +63,7 @@ impl SdkClient {
         let result = library.init_client(&config_json);
 
         // Zeroize the JSON string containing the service account token
-        // to prevent exposure in memory dumps (CWE-316)
+        // to prevent exposure in memory dumps
         config_json.zeroize();
 
         let client_id_str = result?;

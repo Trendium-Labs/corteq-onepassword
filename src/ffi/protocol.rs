@@ -67,7 +67,7 @@ where
 
 /// Parameters for initializing the 1Password client.
 ///
-/// Note: `init_client` uses a different format - just the raw config JSON,
+/// Note: `init_client` uses a different format, just the raw config JSON,
 /// not wrapped in an invocation.
 ///
 /// All fields are required by the SDK (based on Python SDK's `defaults.py`).
