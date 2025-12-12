@@ -200,11 +200,7 @@ mod tests {
         ];
 
         for error in non_retriable {
-            assert!(
-                !error.is_retriable(),
-                "{:?} should not be retriable",
-                error
-            );
+            assert!(!error.is_retriable(), "{:?} should not be retriable", error);
         }
     }
 
@@ -267,7 +263,11 @@ mod tests {
         ];
 
         for error in non_auth {
-            assert!(!error.is_auth_error(), "{:?} should not be auth error", error);
+            assert!(
+                !error.is_auth_error(),
+                "{:?} should not be auth error",
+                error
+            );
         }
     }
 
@@ -289,7 +289,8 @@ mod tests {
     #[test]
     fn test_from_libloading_error() {
         // Create a libloading error by trying to load a non-existent library
-        let lib_err = unsafe { libloading::Library::new("/nonexistent/path/to/lib.so") }.unwrap_err();
+        let lib_err =
+            unsafe { libloading::Library::new("/nonexistent/path/to/lib.so") }.unwrap_err();
         let error: Error = lib_err.into();
 
         assert!(matches!(error, Error::LibraryLoadError { .. }));

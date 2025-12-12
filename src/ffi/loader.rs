@@ -635,7 +635,10 @@ mod tests {
         // Set to non-existent path
         // SAFETY: This test is serialized to avoid race conditions
         unsafe {
-            std::env::set_var("ONEPASSWORD_LIB_PATH", "/nonexistent/path/libop_uniffi_core.so");
+            std::env::set_var(
+                "ONEPASSWORD_LIB_PATH",
+                "/nonexistent/path/libop_uniffi_core.so",
+            );
         }
         let result = find_library_path();
         assert!(result.is_err());
@@ -706,7 +709,9 @@ mod tests {
         });
 
         let config_json = serde_json::to_string(&config).unwrap();
-        let client_id = library.init_client(&config_json).expect("should init client");
+        let client_id = library
+            .init_client(&config_json)
+            .expect("should init client");
 
         // Client ID should be a valid numeric string
         assert!(!client_id.is_empty(), "client_id should not be empty");
@@ -749,8 +754,7 @@ mod tests {
     #[ignore = "requires OP_SERVICE_ACCOUNT_TOKEN and TEST_SECRET_REF"]
     fn test_invoke_sync_resolves_secret() {
         let token = get_test_token().expect("OP_SERVICE_ACCOUNT_TOKEN required");
-        let secret_ref =
-            std::env::var("TEST_SECRET_REF").expect("TEST_SECRET_REF required");
+        let secret_ref = std::env::var("TEST_SECRET_REF").expect("TEST_SECRET_REF required");
         let library = load_library().expect("should load library");
 
         // Initialize client
@@ -785,7 +789,9 @@ mod tests {
         let request_json = serde_json::to_string(&invocation).unwrap();
 
         // Invoke
-        let response = library.invoke_sync(&request_json).expect("should resolve secret");
+        let response = library
+            .invoke_sync(&request_json)
+            .expect("should resolve secret");
         assert!(!response.is_empty(), "response should not be empty");
 
         // Clean up

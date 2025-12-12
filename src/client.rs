@@ -285,6 +285,7 @@ impl OnePassword {
     ///     Ok(())
     /// }
     /// ```
+    #[must_use = "builder must be used to connect"]
     pub fn from_env() -> Result<OnePasswordBuilder> {
         let token =
             std::env::var("OP_SERVICE_ACCOUNT_TOKEN").map_err(|_| Error::MissingAuthToken)?;
@@ -328,6 +329,7 @@ impl OnePassword {
     ///     Ok(())
     /// }
     /// ```
+    #[must_use = "builder must be used to connect"]
     pub fn from_token(token: impl Into<String>) -> Result<OnePasswordBuilder> {
         let token = token.into();
 
@@ -523,14 +525,20 @@ mod tests {
     fn test_from_env_missing_var() {
         // Temporarily unset the variable
         let original = std::env::var("OP_SERVICE_ACCOUNT_TOKEN").ok();
-        std::env::remove_var("OP_SERVICE_ACCOUNT_TOKEN");
+        // SAFETY: Test is serialized to prevent concurrent env var access
+        unsafe {
+            std::env::remove_var("OP_SERVICE_ACCOUNT_TOKEN");
+        }
 
         let result = OnePassword::from_env();
         assert!(matches!(result, Err(Error::MissingAuthToken)));
 
         // Restore if it was set
+        // SAFETY: Test is serialized to prevent concurrent env var access
         if let Some(val) = original {
-            std::env::set_var("OP_SERVICE_ACCOUNT_TOKEN", val);
+            unsafe {
+                std::env::set_var("OP_SERVICE_ACCOUNT_TOKEN", val);
+            }
         }
     }
 
@@ -538,15 +546,21 @@ mod tests {
     #[serial]
     fn test_from_env_empty_var() {
         let original = std::env::var("OP_SERVICE_ACCOUNT_TOKEN").ok();
-        std::env::set_var("OP_SERVICE_ACCOUNT_TOKEN", "");
+        // SAFETY: Test is serialized to prevent concurrent env var access
+        unsafe {
+            std::env::set_var("OP_SERVICE_ACCOUNT_TOKEN", "");
+        }
 
         let result = OnePassword::from_env();
         assert!(matches!(result, Err(Error::MissingAuthToken)));
 
         // Restore
-        match original {
-            Some(val) => std::env::set_var("OP_SERVICE_ACCOUNT_TOKEN", val),
-            None => std::env::remove_var("OP_SERVICE_ACCOUNT_TOKEN"),
+        // SAFETY: Test is serialized to prevent concurrent env var access
+        unsafe {
+            match original {
+                Some(val) => std::env::set_var("OP_SERVICE_ACCOUNT_TOKEN", val),
+                None => std::env::remove_var("OP_SERVICE_ACCOUNT_TOKEN"),
+            }
         }
     }
 
