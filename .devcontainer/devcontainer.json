@@ -19,7 +19,12 @@
         "ms-vscode.hexeditor",
         "bradlc.vscode-tailwindcss",
         "esbenp.prettier-vscode",
-        "ryanluker.vscode-coverage-gutters"
+        "ryanluker.vscode-coverage-gutters",
+        "fill-labs.dependi",
+        "tamasfe.even-better-toml",
+        "vstirbu.vscode-mermaid-preview",
+        "usernamehw.errorlens",
+        "Gruntfuggly.todo-tree"
       ],
       "settings": {
         "rust-analyzer.cargo.features": "all",
