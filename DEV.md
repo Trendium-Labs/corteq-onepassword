@@ -213,6 +213,101 @@ cargo clean && cargo test
 | Windows  | -            | ❌ Not supported        |
 | Alpine   | -            | ❌ Not supported (musl) |
 
+## Updating the 1Password SDK
+
+When a new version of the 1Password SDK is released on PyPI, follow these steps to update the bundled native libraries.
+
+### Files to Update
+
+Three files contain version information that must stay in sync:
+
+| File | Line | Variable | Example |
+|------|------|----------|---------|
+| `build.rs` | 13 | `SDK_VERSION` | `"0.3.2"` |
+| `scripts/download-libs.sh` | 11 | `SDK_VERSION` | `"0.3.2"` |
+| `src/ffi/bindings.rs` | 50 | `sdk_version` | `"0030201"` |
+
+### SDK Version Format
+
+The `sdk_version` in `bindings.rs` uses a packed numeric format: `"XXXYYBB"`
+
+- `XXX` = major version (zero-padded to 3 digits)
+- `YY` = minor version (zero-padded to 2 digits)
+- `BB` = build number (always `01` for releases)
+
+**Examples:**
+
+| SDK Version | sdk_version String |
+|-------------|-------------------|
+| 0.3.2 | `"0030201"` |
+| 0.4.0 | `"0040001"` |
+| 1.0.0 | `"1000001"` |
+| 1.2.3 | `"1020301"` |
+
+### Update Process
+
+1. **Check for new versions**
+
+   Visit https://pypi.org/project/onepassword-sdk/ to see the latest release.
+
+2. **Update version constants**
+
+   Edit the three files listed above with the new version number.
+
+   ```bash
+   # Example: Updating from 0.3.2 to 0.4.0
+
+   # build.rs
+   const SDK_VERSION: &str = "0.4.0";
+
+   # scripts/download-libs.sh
+   SDK_VERSION="0.4.0"
+
+   # src/ffi/bindings.rs (in InitClientParams)
+   sdk_version: "0040001".to_string(),
+   ```
+
+3. **Download new libraries**
+
+   Run the download script to fetch libraries for all platforms:
+
+   ```bash
+   ./scripts/download-libs.sh
+   ```
+
+   This downloads from PyPI, verifies SHA256 checksums, and extracts to `src/libs/`.
+
+4. **Verify the update**
+
+   ```bash
+   cargo clean
+   cargo build
+   cargo test
+   ```
+
+5. **Commit all changes**
+
+   Include both source changes and the updated binary libraries:
+
+   ```bash
+   git add build.rs scripts/download-libs.sh src/ffi/bindings.rs src/libs/
+   git commit -m "chore: update 1Password SDK to X.Y.Z"
+   ```
+
+### Troubleshooting
+
+**Download script fails:**
+- Ensure `curl`, `jq`, `unzip`, and `sha256sum` are installed
+- Check that PyPI is accessible from your network
+
+**Build fails after update:**
+- The SDK API may have changed; check 1Password release notes
+- Verify the `sdk_version` format matches what the native library expects
+
+**Tests fail:**
+- New SDK versions may have different error messages or behavior
+- Review test assertions against new SDK behavior
+
 ## Questions?
 
 Open an issue on GitHub if you have questions or run into problems.
