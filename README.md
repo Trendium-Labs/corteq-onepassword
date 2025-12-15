@@ -1,6 +1,7 @@
 # corteq-onepassword
 
-This is a 1Password SDK wrapper for Rust applications. Providing a safe interface to 1Password secrets using FFI bindings for the official 1Password SDK Core library.
+This is a 1Password SDK wrapper for Rust applications. This does NOT use the 1Password CLI!
+Providing a safe interface to 1Password secrets using FFI bindings for the official 1Password SDK Core library.
 
 ## Features
 
