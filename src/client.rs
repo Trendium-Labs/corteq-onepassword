@@ -211,7 +211,7 @@ impl OnePasswordBuilder {
             .enable_all()
             .build()
             .map_err(|e| Error::SdkError {
-                message: format!("failed to create runtime: {}", e),
+                message: format!("failed to create runtime: {e}"),
             })?
             .block_on(self.connect())
     }

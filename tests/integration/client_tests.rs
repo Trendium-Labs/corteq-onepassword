@@ -114,14 +114,13 @@ async fn test_connect_with_wrong_credentials() {
 
     if let Err(e) = result {
         // Should be an authentication or SDK error
-        let error_str = format!("{:?}", e);
+        let error_str = format!("{e:?}");
         assert!(
             error_str.contains("Authentication")
                 || error_str.contains("auth")
                 || error_str.contains("Sdk")
                 || error_str.contains("invalid"),
-            "Expected auth/sdk error, got: {}",
-            error_str
+            "Expected auth/sdk error, got: {error_str}"
         );
     }
 }

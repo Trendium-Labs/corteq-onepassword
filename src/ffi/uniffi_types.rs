@@ -265,7 +265,7 @@ mod tests {
     #[test]
     fn test_rustbuffer_debug_impl() {
         let buf = RustBuffer::empty();
-        let debug_str = format!("{:?}", buf);
+        let debug_str = format!("{buf:?}");
         assert!(debug_str.contains("RustBuffer"));
     }
 
@@ -353,7 +353,7 @@ mod tests {
             len: 3,
             data: data.as_ptr(),
         };
-        let debug_str = format!("{:?}", fb);
+        let debug_str = format!("{fb:?}");
         assert!(debug_str.contains("ForeignBytes"));
     }
 }

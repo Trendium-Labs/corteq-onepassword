@@ -199,7 +199,7 @@ mod tests {
             architecture: "aarch64".to_string(),
         };
 
-        let debug_output = format!("{:?}", params);
+        let debug_output = format!("{params:?}");
 
         // Token should NOT appear in debug output
         assert!(!debug_output.contains("ops_secret_token_12345"));

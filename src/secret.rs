@@ -324,7 +324,7 @@ mod tests {
     #[test]
     fn test_parse_component_too_long() {
         let long_vault = "x".repeat(257);
-        let reference = format!("op://{}/item/field", long_vault);
+        let reference = format!("op://{long_vault}/item/field");
         let result = SecretReference::parse(&reference);
         assert!(matches!(result, Err(Error::InvalidReference { .. })));
 
@@ -361,7 +361,7 @@ mod tests {
             vec![("password", SecretString::from("super-secret"))].into_iter(),
         );
 
-        let debug_output = format!("{:?}", map);
+        let debug_output = format!("{map:?}");
         assert!(!debug_output.contains("super-secret"));
         assert!(debug_output.contains("password"));
     }

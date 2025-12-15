@@ -611,7 +611,7 @@ mod tests {
     #[test]
     fn test_find_library_path_finds_bundled() {
         let path = find_library_path().expect("should find bundled library");
-        assert!(path.exists(), "library path should exist: {:?}", path);
+        assert!(path.exists(), "library path should exist: {path:?}");
         assert!(
             path.to_string_lossy().contains("libop_uniffi_core"),
             "path should contain library name"
@@ -730,8 +730,7 @@ mod tests {
         assert!(!client_id.is_empty(), "client_id should not be empty");
         assert!(
             client_id.parse::<u64>().is_ok(),
-            "client_id should be numeric: {}",
-            client_id
+            "client_id should be numeric: {client_id}"
         );
 
         // Clean up

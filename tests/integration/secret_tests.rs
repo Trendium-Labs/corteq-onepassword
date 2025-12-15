@@ -294,6 +294,6 @@ async fn test_concurrent_secret_resolution() {
     // All should succeed
     for handle in handles {
         let (i, success) = handle.await.unwrap();
-        assert!(success, "Task {} failed", i);
+        assert!(success, "Task {i} failed");
     }
 }

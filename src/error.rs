@@ -200,7 +200,7 @@ mod tests {
         ];
 
         for error in non_retriable {
-            assert!(!error.is_retriable(), "{:?} should not be retriable", error);
+            assert!(!error.is_retriable(), "{error:?} should not be retriable");
         }
     }
 
@@ -263,11 +263,7 @@ mod tests {
         ];
 
         for error in non_auth {
-            assert!(
-                !error.is_auth_error(),
-                "{:?} should not be auth error",
-                error
-            );
+            assert!(!error.is_auth_error(), "{error:?} should not be auth error");
         }
     }
 
@@ -418,7 +414,7 @@ mod tests {
         let error = Error::SdkError {
             message: "test".to_string(),
         };
-        let debug_str = format!("{:?}", error);
+        let debug_str = format!("{error:?}");
         assert!(debug_str.contains("SdkError"));
     }
 }
