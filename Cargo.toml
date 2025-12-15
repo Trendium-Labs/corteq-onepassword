@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
 description = "Secure 1Password SDK wrapper with FFI bindings for Rust applications"
-license = "MIT OR Apache-2.0"
+license = "MIT"
 repository = "https://github.com/trendium-labs/corteq-onepassword"
 keywords = ["1password", "secrets", "security", "ffi"]
 categories = ["authentication", "api-bindings"]
@@ -48,6 +48,10 @@ tempfile = "3"
 base64 = "0.22"
 serial_test = "3.2.0"
 husky-rs = "0.1.5"
+
+# Example dependencies
+sqlx = { version = "0.8", features = ["runtime-tokio", "postgres"] }
+reqwest = { version = "0.12", features = ["json"] }
 
 [build-dependencies]
 reqwest = { version = "0.12", features = ["blocking", "rustls-tls", "json"] }
