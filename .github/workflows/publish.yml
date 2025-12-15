@@ -100,7 +100,7 @@ jobs:
           export-env: false
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-          SECRET: "op://Security/alsjve2g26sdhl57x3vnewxirq/credential"
+          SECRET: "op://Security/crates.io - corteq-onepassword/password"
 
       - name: Publish to crates.io
         if: github.ref_type == 'tag'
