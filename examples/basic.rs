@@ -1,6 +1,9 @@
 //! Basic usage example for corteq-onepassword.
 //!
-//! This example demonstrates how to connect to 1Password and retrieve a secret.
+//! This is the simplest example showing how to connect to 1Password
+//! and retrieve a secret. For real-world usage patterns, see:
+//! - `postgres.rs` - Database connection with credentials
+//! - `api_client.rs` - HTTP API authentication
 //!
 //! # Prerequisites
 //!
@@ -20,7 +23,7 @@ use std::error::Error;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    // Create a client from environment variable
+    // Connect to 1Password using token from environment
     let client = OnePassword::from_env()?
         .integration("example-app", "1.0.0")
         .connect()
@@ -28,23 +31,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     println!("Connected to 1Password!");
 
-    // Resolve a single secret
-    // Replace with your actual secret reference
-    let secret_ref =
-        std::env::var("TEST_SECRET_REF").unwrap_or_else(|_| "op://IT/GitHub/password".to_string());
+    // Retrieve a secret by reference
+    // Format: op://vault/item/field
+    let secret_ref = std::env::var("TEST_SECRET_REF")
+        .unwrap_or_else(|_| "op://Development/example/password".to_string());
 
-    match client.secret(&secret_ref).await {
-        Ok(secret) => {
-            // The secret is wrapped in SecretString for security
-            // Use expose_secret() only when you need the actual value
-            println!("Secret retrieved successfully!");
-            println!("Secret length: {} characters", secret.expose_secret().len());
-            // Never print the actual secret value in production!
-        }
-        Err(e) => {
-            eprintln!("Failed to retrieve secret: {}", e);
-        }
-    }
+    let secret = client.secret(&secret_ref).await?;
+
+    // Use the secret - it's wrapped in SecretString for protection
+    // Call expose_secret() only when passing to APIs that need the raw value
+    println!("Secret retrieved: {} bytes", secret.expose_secret().len());
+
+    // In real code, you'd pass the secret directly to where it's needed:
+    // - Database connection string
+    // - HTTP Authorization header
+    // - Encryption key
+    // See other examples for realistic usage patterns.
 
     Ok(())
 }
