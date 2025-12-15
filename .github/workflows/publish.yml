@@ -16,6 +16,8 @@ jobs:
   validate:
     name: Validate Package
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout code
@@ -120,6 +122,8 @@ jobs:
   notify:
     name: Notify on Success
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     needs: publish
     if: ${{ success() }}
     steps:
