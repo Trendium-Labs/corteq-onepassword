@@ -43,6 +43,41 @@ Add to your `Cargo.toml`:
 corteq-onepassword = "0.1"
 ```
 
+## Installing from crates.io
+
+When you install this crate from crates.io, the native library is **not** included
+(due to crates.io's 10MB size limit). The library is automatically downloaded during
+`cargo build`:
+
+1. **First build** - Downloads the library from PyPI (~15-18MB)
+2. **Subsequent builds** - Uses the cached library in your target directory
+
+### Requirements
+
+- Network access during first build to:
+  - `pypi.org` (package metadata)
+  - `files.pythonhosted.org` (library download)
+
+### Offline Builds
+
+For environments without network access:
+
+1. Download the library on a connected machine:
+
+   ```bash
+   # Download for your platform (example for Linux x86_64)
+   curl -L "https://pypi.org/pypi/onepassword-sdk/json" | \
+     jq -r '.urls[] | select(.filename | contains("manylinux")) | .url' | \
+     head -1 | xargs curl -L -o sdk.whl
+   unzip sdk.whl "onepassword/*.so" -d extracted/
+   ```
+
+2. Set the library path before building:
+   ```bash
+   export ONEPASSWORD_LIB_PATH="/path/to/libop_uniffi_core.so"
+   cargo build
+   ```
+
 ## Authentication
 
 This crate uses 1Password service account tokens. Personal account tokens are not supported.
