@@ -10,53 +10,20 @@ This guide helps contributors get started with developing corteq-onepassword.
 
 ## Getting Started
 
-### 1. Clone the Repository
+### Clone the Repository
 
 ```bash
 git clone https://github.com/trendium-labs/corteq-onepassword.git
 cd corteq-onepassword
 ```
 
-### 2. Install Git Hooks
-
-Run tests once to install pre-commit hooks (managed by husky-rs):
-
-```bash
-cargo test
-```
-
-This installs hooks that run before each commit:
-
-- `cargo fmt` - Formats code automatically
-- `cargo test` - Runs all tests
-
-### 3. Build the Project
+### Build the Project
 
 ```bash
 cargo build
 ```
 
 The build script automatically downloads the 1Password SDK native library for your platform.
-
-## Project Structure
-
-```
-corteq-onepassword/
-├── src/
-│   ├── lib.rs          # Crate root, public API exports
-│   ├── client.rs       # OnePassword client and builder
-│   ├── error.rs        # Error types
-│   ├── ffi/            # FFI bindings to native library
-│   │   ├── mod.rs
-│   │   ├── loader.rs   # Library loading
-│   │   └── protocol.rs # JSON-RPC protocol
-│   └── secret.rs       # SecretReference, SecretMap
-├── tests/
-│   └── integration/    # Integration tests (require token)
-├── examples/           # Usage examples
-├── .husky/hooks/       # Git hooks (version-controlled)
-└── build.rs            # Downloads native SDK library
-```
 
 ## Running Tests
 
@@ -125,52 +92,14 @@ Build with features:
 cargo build --features blocking,tracing
 ```
 
-## Running Examples
-
-```bash
-# Set your token first
-export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
-
-# Run an example
-cargo run --example basic
-cargo run --example batch
-cargo run --example shared_client
-```
-
 ## Security Guidelines
 
 When contributing, follow these security practices:
 
 1. **Never log secrets** - Use `expose_secret()` only when passing to consumers
-2. **Don't print secret values** - Print length or `[REDACTED]` in examples/tests
+2. **Don't print secret values** - Print length in examples/tests
 3. **Use `SecretString`** - All sensitive data should use secure wrappers
 4. **Validate inputs** - Check token/reference formats before use
-
-## Making Changes
-
-### Before Committing
-
-The pre-commit hook handles this automatically, but manually:
-
-```bash
-cargo fmt
-cargo test
-cargo clippy
-```
-
-### Bypassing Hooks (emergency only)
-
-```bash
-git commit --no-verify -m "emergency fix"
-```
-
-### Disabling Hook Installation
-
-To build without installing hooks:
-
-```bash
-NO_HUSKY_HOOKS=1 cargo build
-```
 
 ## Documentation
 
@@ -194,25 +123,6 @@ If the native library fails to download during build:
 
 Integration tests are skipped without `OP_SERVICE_ACCOUNT_TOKEN`. This is expected behavior.
 
-### Hooks Not Running
-
-Re-install hooks by running:
-
-```bash
-cargo clean && cargo test
-```
-
-## Platform Support
-
-| Platform | Architecture | Status                  |
-| -------- | ------------ | ----------------------- |
-| Linux    | x86_64       | ✅ Supported            |
-| Linux    | aarch64      | ✅ Supported            |
-| macOS    | x86_64       | ✅ Supported            |
-| macOS    | aarch64      | ✅ Supported            |
-| Windows  | -            | ❌ Not supported        |
-| Alpine   | -            | ❌ Not supported (musl) |
-
 ## Updating the 1Password SDK
 
 When a new version of the 1Password SDK is released on PyPI, follow these steps to update the bundled native libraries.
@@ -221,11 +131,11 @@ When a new version of the 1Password SDK is released on PyPI, follow these steps 
 
 Three files contain version information that must stay in sync:
 
-| File | Line | Variable | Example |
-|------|------|----------|---------|
-| `build.rs` | 13 | `SDK_VERSION` | `"0.3.2"` |
-| `scripts/download-libs.sh` | 11 | `SDK_VERSION` | `"0.3.2"` |
-| `src/ffi/bindings.rs` | 50 | `sdk_version` | `"0030201"` |
+| File                       | Line | Variable      | Example     |
+| -------------------------- | ---- | ------------- | ----------- |
+| `build.rs`                 | 13   | `SDK_VERSION` | `"0.3.2"`   |
+| `scripts/download-libs.sh` | 11   | `SDK_VERSION` | `"0.3.2"`   |
+| `src/ffi/bindings.rs`      | 50   | `sdk_version` | `"0030201"` |
 
 ### SDK Version Format
 
@@ -238,11 +148,11 @@ The `sdk_version` in `bindings.rs` uses a packed numeric format: `"XXXYYBB"`
 **Examples:**
 
 | SDK Version | sdk_version String |
-|-------------|-------------------|
-| 0.3.2 | `"0030201"` |
-| 0.4.0 | `"0040001"` |
-| 1.0.0 | `"1000001"` |
-| 1.2.3 | `"1020301"` |
+| ----------- | ------------------ |
+| 0.3.2       | `"0030201"`        |
+| 0.4.0       | `"0040001"`        |
+| 1.0.0       | `"1000001"`        |
+| 1.2.3       | `"1020301"`        |
 
 ### Update Process
 
@@ -297,14 +207,17 @@ The `sdk_version` in `bindings.rs` uses a packed numeric format: `"XXXYYBB"`
 ### Troubleshooting
 
 **Download script fails:**
+
 - Ensure `curl`, `jq`, `unzip`, and `sha256sum` are installed
 - Check that PyPI is accessible from your network
 
 **Build fails after update:**
+
 - The SDK API may have changed; check 1Password release notes
 - Verify the `sdk_version` format matches what the native library expects
 
 **Tests fail:**
+
 - New SDK versions may have different error messages or behavior
 - Review test assertions against new SDK behavior
 

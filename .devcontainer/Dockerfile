@@ -16,7 +16,6 @@ USER vscode
 ENV OPENSSL_NO_VENDOR=1
 ENV PKG_CONFIG_ALLOW_CROSS=1
 
-RUN cargo install fnm
 RUN cargo install sqlx-cli --no-default-features --features postgres
 RUN cargo install grcov
 RUN cargo install cargo-watch

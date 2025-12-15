@@ -68,16 +68,16 @@ graph TD
 
 ## Module Responsibilities
 
-| Module | File | Responsibility |
-|--------|------|----------------|
-| **client** | `src/client.rs` | Public API, builder pattern, token validation |
-| **error** | `src/error.rs` | Error types with security-safe messages |
-| **secret** | `src/secret.rs` | Reference parsing, secret collections |
-| **ffi** | `src/ffi/mod.rs` | FFI module root |
-| **bindings** | `src/ffi/bindings.rs` | Safe Rust wrapper over raw FFI |
-| **loader** | `src/ffi/loader.rs` | Dynamic library loading |
-| **protocol** | `src/ffi/protocol.rs` | JSON serialization for SDK calls |
-| **uniffi_types** | `src/ffi/uniffi_types.rs` | C ABI types for UniFFI |
+| Module           | File                      | Responsibility                                |
+| ---------------- | ------------------------- | --------------------------------------------- |
+| **client**       | `src/client.rs`           | Public API, builder pattern, token validation |
+| **error**        | `src/error.rs`            | Error types with security-safe messages       |
+| **secret**       | `src/secret.rs`           | Reference parsing, secret collections         |
+| **ffi**          | `src/ffi/mod.rs`          | FFI module root                               |
+| **bindings**     | `src/ffi/bindings.rs`     | Safe Rust wrapper over raw FFI                |
+| **loader**       | `src/ffi/loader.rs`       | Dynamic library loading                       |
+| **protocol**     | `src/ffi/protocol.rs`     | JSON serialization for SDK calls              |
+| **uniffi_types** | `src/ffi/uniffi_types.rs` | C ABI types for UniFFI                        |
 
 ## Data Flow: Resolving a Secret
 
@@ -179,7 +179,7 @@ flowchart TD
     ValidateEnv -->|No| Error1[Error: Invalid path]
 
     CheckEnv -->|No| DetectPlatform[Detect OS + Arch]
-    DetectPlatform --> BuildPath[Build bundled path:<br/>src/libs/{platform}/libop_uniffi_core.*]
+    DetectPlatform --> BuildPath[Build bundled path:<br/>src/libs/platform/libop_uniffi_core.*]
     BuildPath --> CheckBundled{Bundled lib<br/>exists?}
     CheckBundled -->|Yes| LoadBundled[Load from bundled path]
     CheckBundled -->|No| Error2[Error: Library not found]
@@ -221,6 +221,7 @@ flowchart LR
 ```
 
 The client uses `Arc<Mutex<SdkClient>>` to ensure:
+
 - **Arc**: Multiple ownership across tasks/threads
 - **Mutex**: Serialized access to the underlying SDK client
 - **Send + Sync**: Safe to share across thread boundaries
@@ -250,13 +251,13 @@ flowchart TB
 
 ### Security Guarantees
 
-| Concern | Protection |
-|---------|------------|
-| Token exposure | Wrapped in `SecretString`, zeroized on drop |
-| Secret logging | `Debug` impls show `[REDACTED]` |
-| Error messages | Never contain token or secret values |
-| Memory safety | Rust ownership + bounds checking |
-| Concurrent access | `Mutex` serialization |
+| Concern           | Protection                                  |
+| ----------------- | ------------------------------------------- |
+| Token exposure    | Wrapped in `SecretString`, zeroized on drop |
+| Secret logging    | `Debug` impls show `[REDACTED]`             |
+| Error messages    | Never contain token or secret values        |
+| Memory safety     | Rust ownership + bounds checking            |
+| Concurrent access | `Mutex` serialization                       |
 
 ## Error Handling
 
@@ -341,16 +342,21 @@ src/libs/               # Bundled native libraries
 ## Key Design Decisions
 
 ### 1. Builder Pattern
+
 Separates configuration from connection, allowing validation before network calls.
 
 ### 2. Async-First with Blocking Option
+
 Primary API is async (`connect()`), with optional `connect_blocking()` for sync contexts.
 
 ### 3. FFI Isolation
+
 All unsafe FFI code is contained in the `ffi/` module, with safe wrappers exposed to the rest of the crate.
 
 ### 4. SecretString Everywhere
+
 All sensitive data uses `SecretString` from the `secrecy` crate for automatic zeroization.
 
 ### 5. Bundled Libraries
+
 Native SDK libraries are bundled in the crate to simplify deployment.

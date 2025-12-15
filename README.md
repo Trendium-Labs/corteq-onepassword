@@ -34,6 +34,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+Refer to the [Implementation Guide](docs/IMPLEMENTATION_GUIDE.md) for detailed instructions.
+
 ## Installation
 
 Add to your `Cargo.toml`:
@@ -92,12 +94,16 @@ export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
 let client = OnePassword::from_env()?.connect().await?;
 ```
 
+or use `dotenvy`
+
+```rust
+    dotenvy::dotenv().ok();
+```
+
 ### Explicit Token (Not recommended for production use!)
 
 ```rust
-let client = OnePassword::from_token("ops_...")
-    .connect()
-    .await?;
+let client = OnePassword::from_token("ops_...").connect().await?;
 ```
 
 ## Secret References

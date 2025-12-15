@@ -4,7 +4,7 @@
 
 This crate includes unit and integration tests.
 Unit tests run without external dependencies, test parsing, error handling, and FFI layer.
-The integration tests rRequire a valid 1Password service account token to test actual SDK operations
+The integration tests require a valid 1Password service account token to test actual SDK operations
 
 ## Prerequisites
 
@@ -147,15 +147,15 @@ client.rs           258             102  60.5%         29                11    6
 
 #### What Each Column Means
 
-| Column | Description |
-|--------|-------------|
-| **Regions** | Smallest trackable code units (blocks without branches). More granular than lines. |
-| **Missed Regions** | Regions never executed during tests. |
-| **Functions** | Total functions/methods in the file. |
-| **Missed Functions** | Functions never called during tests. |
-| **Lines** | Source code lines (most intuitive metric). |
-| **Missed Lines** | Lines never executed during tests. |
-| **Branches** | Decision points (if/else, match arms). Shows "-" when unavailable. |
+| Column               | Description                                                                        |
+| -------------------- | ---------------------------------------------------------------------------------- |
+| **Regions**          | Smallest trackable code units (blocks without branches). More granular than lines. |
+| **Missed Regions**   | Regions never executed during tests.                                               |
+| **Functions**        | Total functions/methods in the file.                                               |
+| **Missed Functions** | Functions never called during tests.                                               |
+| **Lines**            | Source code lines (most intuitive metric).                                         |
+| **Missed Lines**     | Lines never executed during tests.                                                 |
+| **Branches**         | Decision points (if/else, match arms). Shows "-" when unavailable.                 |
 
 #### Which Metric to Focus On
 
@@ -170,12 +170,12 @@ client.rs           258             102  60.5%         29                11    6
 
 If a function shows 0% coverage:
 
-| Possibility | Action |
-|-------------|--------|
-| Dead code | Safe to remove |
-| Future feature | Document why it exists |
-| Feature-gated | Run tests with `--all-features` |
-| Error handler | Keep it, hard to trigger but important |
+| Possibility    | Action                                 |
+| -------------- | -------------------------------------- |
+| Dead code      | Safe to remove                         |
+| Future feature | Document why it exists                 |
+| Feature-gated  | Run tests with `--all-features`        |
+| Error handler  | Keep it, hard to trigger but important |
 
 #### Is it error handling?
 
@@ -195,20 +195,20 @@ Code requiring external dependencies (APIs, databases):
 
 #### Common patterns
 
-| Pattern | Recommendation |
-|---------|----------------|
-| Unused `pub` function | Consider making private or removing |
-| `impl Debug/Display` | Usually fine to leave untested |
-| Match arm never hit | Verify it's reachable; if not, use `unreachable!()` |
-| `From` impl never triggered | Write test that triggers the conversion |
+| Pattern                     | Recommendation                                      |
+| --------------------------- | --------------------------------------------------- |
+| Unused `pub` function       | Consider making private or removing                 |
+| `impl Debug/Display`        | Usually fine to leave untested                      |
+| Match arm never hit         | Verify it's reachable; if not, use `unreachable!()` |
+| `From` impl never triggered | Write test that triggers the conversion             |
 
 ### Coverage Targets
 
-| Target | Use Case |
-|--------|----------|
-| **80%+ lines** | Good baseline for most projects |
-| **90%+ lines** | High confidence |
-| **100%** | Often impractical; diminishing returns |
+| Target         | Use Case                               |
+| -------------- | -------------------------------------- |
+| **80%+ lines** | Good baseline for most projects        |
+| **90%+ lines** | High confidence                        |
+| **100%**       | Often impractical; diminishing returns |
 
 ### When Low Coverage Is Acceptable
 
@@ -249,29 +249,6 @@ Or set a custom library path:
 
 ```bash
 export ONEPASSWORD_LIB_PATH="/path/to/libop_uniffi_core.so"
-```
-
-## CI/CD Integration
-
-For automated testing in CI pipelines:
-
-```yaml
-# Example GitHub Actions
-env:
-  OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-  TEST_SECRET_REF: "op://CI/test-secret/password"
-
-steps:
-  - name: Run unit tests
-    run: cargo test --lib
-
-  - name: Run integration tests
-    run: cargo test --lib -- --ignored
-
-  - name: Generate coverage report
-    run: |
-      cargo install cargo-llvm-cov
-      cargo llvm-cov --lib --html
 ```
 
 **Security Note**: Never commit tokens to source control. Use CI secrets management.
