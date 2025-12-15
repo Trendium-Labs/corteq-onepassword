@@ -276,6 +276,39 @@ match client.secret("op://vault/item/field").await {
 }
 ```
 
+## Troubleshooting
+
+### "Could not find libop_uniffi_core.so"
+
+This error occurs when the native library cannot be located at runtime.
+
+**Solutions:**
+
+1. **Rebuild the crate** - The build script downloads the library automatically:
+
+   ```bash
+   cargo clean && cargo build
+   ```
+
+2. **Check network access** - The build script needs to reach PyPI:
+
+   ```bash
+   curl -I https://pypi.org/pypi/onepassword-sdk/json
+   ```
+
+3. **Set custom path** - If you have the library elsewhere:
+   ```bash
+   export ONEPASSWORD_LIB_PATH="/path/to/libop_uniffi_core.so"
+   ```
+
+### Build Script Download Failed
+
+If the automatic download fails during build:
+
+1. Check your network connection
+2. Check if PyPI is accessible: `curl https://pypi.org`
+3. Try setting `ONEPASSWORD_SKIP_DOWNLOAD=1` and provide the library manually via `ONEPASSWORD_LIB_PATH`
+
 ## License
 
 MIT
