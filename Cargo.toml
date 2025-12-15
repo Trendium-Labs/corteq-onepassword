@@ -6,7 +6,7 @@ rust-version = "1.75"
 description = "Secure 1Password SDK wrapper with FFI bindings for Rust applications"
 license = "MIT"
 repository = "https://github.com/trendium-labs/corteq-onepassword"
-keywords = ["1password", "secrets", "security", "ffi", "wrapper", "sdk"]
+keywords = ["1password", "secrets", "security", "ffi", "sdk"]
 categories = ["authentication", "api-bindings"]
 exclude = ["src/libs/**"]
 
