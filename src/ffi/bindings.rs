@@ -311,14 +311,4 @@ mod tests {
         )
         .expect("should init another client after first was released");
     }
-
-    #[test]
-    fn test_sdk_client_is_not_send_sync() {
-        // SdkClient contains a raw client_id and library reference
-        // The library is Send+Sync, but we don't expose SdkClient publicly
-        // This test just documents the behavior
-        fn assert_not_sync<T>() {}
-        // SdkClient is actually Send because it only contains Arc<NativeLibrary> + u64
-        // but we don't need it to be Sync for our use case
-    }
 }
