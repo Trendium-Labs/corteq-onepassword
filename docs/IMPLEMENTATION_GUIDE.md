@@ -1,24 +1,13 @@
 # Reference Implementation Guide
 
 This guide demonstrates a pattern for managing database credentials across multiple environments using TOML configuration files and 1Password secret references.
-This is by no means a best practice and shouldnt be used as-is in any production environment!
+It's is by no means a production ready implementation to copy/paste for your projects. Use these examples as a guidance on how you _could_ implement this crate.
 
-## The challenge
+This reference implemetation uses:
 
-Managing database credentials across development, staging, and production environments consists out of these challenges:
-
-- Credentials must differ per environment
-- Secrets shouldn't be committed to version control
-- Passwords shouldn't persist in memory as plain strings
-- Configuration should be easy to understand and maintain
-
-## Using corteq-onepassword
-
-Combine layered TOML configuration with corteq-onepassword:
-
-1. **TOML files** define which 1Password secrets to fetch per environment
-2. **1Password** securely stores the actual credential values
-3. **`PgConnectOptions`** connects without exposing passwords in strings
+1. **TOML files** to define which 1Password secrets to fetch per environment
+2. **1Password** to securely stores the actual credential values
+3. **`PgConnectOptions`** to connect, without exposing passwords as strings
 
 ## Directory Structure
 
@@ -31,18 +20,23 @@ your-project/
 │   └── production.toml     # Production 1Password references
 ├── src/
 │   ├── config.rs           # Config loading logic
-│   ├── secrets.rs          # 1Password integration
+│   ├── secrets.rs          # 1Password - corteq-onepassword crate integration
 │   └── main.rs
 └── Cargo.toml
 ```
 
 ## Example TOML Configurations
 
+In these config examples we're using 1Password vaults per environment.
+Decide if this is best for your environment or not.
+You could use the same vault for all environments, and referecne differt items per environment. Make your own call here.
+
 ### `config/base.toml` - Shared Defaults
 
 ```toml
 # Base configuration shared across all environments
 # Environment-specific files override these values
+# So no database 1Password references here
 
 [server]
 host = "0.0.0.0"
@@ -120,7 +114,11 @@ level = "warn"
 
 ## Rust Implementation
 
+This sections shows how you _could_ integrate the crate within your project.
+
 ### Dependencies (`Cargo.toml`)
+
+First add the crate to your dependencies.
 
 ```toml
 [dependencies]
@@ -133,6 +131,9 @@ thiserror = "2"
 ```
 
 ### `src/config.rs` - Configuration Structures
+
+This is not specific for this crate, but shows how you _could_ implement `.toml` config for your project.
+We assume your project might already have something similar.
 
 ```rust
 use std::path::Path;
@@ -253,7 +254,10 @@ pub enum ConfigError {
 
 ### `src/secrets.rs` - 1Password Integration
 
-````rust
+And now on to the actual implementation of the crate.
+In this example we're using a `DatabaseSecrets` struct for PostgreSQL connection details (host, port, user, password, database), with the password stored as a `SecretString` to automatically zeroes memory when secret is dropped. Preventing secrets from lingering in memory where they could be exposed through dumps or debugging.
+
+```rust
 use corteq_onepassword::{ExposeSecret, OnePassword, SecretString};
 use sqlx::postgres::PgConnectOptions;
 
@@ -262,25 +266,14 @@ use crate::config::SecretsConfig;
 /// Database credentials fetched from 1Password.
 ///
 /// Password is stored as `SecretString` for automatic memory zeroization.
+/// `SecretString` automatically shows "[REDACTED]" in Debug output.
+#[derive(Debug)]
 pub struct DatabaseSecrets {
     pub host: String,
     pub port: u16,
     pub user: String,
-    pub password: SecretString,
+    pub password: SecretString,  // Auto-redacted in Debug output
     pub database: String,
-}
-
-// Implement Debug to redact sensitive data
-impl std::fmt::Debug for DatabaseSecrets {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DatabaseSecrets")
-            .field("host", &self.host)
-            .field("port", &self.port)
-            .field("user", &self.user)
-            .field("password", &"[REDACTED]")
-            .field("database", &self.database)
-            .finish()
-    }
 }
 
 // Implement Display for logging (password masked)
@@ -309,28 +302,13 @@ impl DatabaseSecrets {
     }
 }
 
-/// Fetch database secrets from 1Password.
-///
-/// # Requirements
-///
-/// - `OP_SERVICE_ACCOUNT_TOKEN` environment variable must be set
-/// - Service account must have access to the referenced vault/items
-///
-/// # Example
-///
-/// ```ignore
-/// let config = AppConfig::from_env()?;
-/// let secrets = fetch_database_secrets(&config.database.secrets).await?;
-/// let pool = PgPoolOptions::new()
-///     .connect_with(secrets.to_connect_options())
-///     .await?;
-/// ```
 pub async fn fetch_database_secrets(
     config: &SecretsConfig,
 ) -> Result<DatabaseSecrets, SecretsError> {
     // Initialize 1Password client from OP_SERVICE_ACCOUNT_TOKEN
     let client = OnePassword::from_env()
         .map_err(|e| SecretsError::ClientInit(e.to_string()))?
+        // Meta data for audit logs on 1Password side
         .integration("my-app", env!("CARGO_PKG_VERSION"))
         .connect()
         .await
@@ -403,9 +381,11 @@ pub enum SecretsError {
     #[error("Invalid port value: {0}")]
     InvalidPort(String),
 }
-````
+```
 
 ### `src/main.rs` - Application Bootstrap
+
+Now we bring everything together for the main app.
 
 ```rust
 mod config;
@@ -493,7 +473,7 @@ export OP_SERVICE_ACCOUNT_DEV_TOKEN="ops_..."
 export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
 ```
 
-### 3. Run the Application
+### 3. Running the Application
 
 ```bash
 # Development (default)
@@ -605,5 +585,5 @@ password = "op://VaultName/ItemName/fieldname"
 1. **Token Storage**: Never commit `OP_SERVICE_ACCOUNT_TOKEN` to version control
 2. **Vault Isolation**: Use separate vaults per environment to limit blast radius
 3. **Audit Logging**: 1Password logs all secret access for compliance
-4. **Token Rotation**: Rotate service account tokens periodically
-5. **Memory Safety**: `SecretString` automatically zeroizes memory on drop
+4. **Token Rotation**: Rotate your service account tokens periodically
+5. **Memory Safety**: Use `SecretString` to automatically zeroizes memory on drop
