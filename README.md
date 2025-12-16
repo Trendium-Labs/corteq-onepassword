@@ -314,7 +314,3 @@ If the automatic download fails during build:
 1. Check your network connection
 2. Check if PyPI is accessible: `curl https://pypi.org`
 3. Try setting `ONEPASSWORD_SKIP_DOWNLOAD=1` and provide the library manually via `ONEPASSWORD_LIB_PATH`
-
-## License
-
-MIT
