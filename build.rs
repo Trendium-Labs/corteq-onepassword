@@ -82,6 +82,13 @@ fn main() {
     println!("cargo:rerun-if-env-changed=ONEPASSWORD_LIB_PATH");
     println!("cargo:rerun-if-env-changed=ONEPASSWORD_SKIP_DOWNLOAD");
     println!("cargo:rerun-if-env-changed=ONEPASSWORD_ALLOW_SYSTEM_LIB");
+    println!("cargo:rerun-if-env-changed=DOCS_RS");
+
+    // Detect docs.rs environment - skip library handling since it's not needed for docs
+    if env::var("DOCS_RS").is_ok() {
+        println!("cargo:warning=Building for docs.rs - skipping library setup");
+        return;
+    }
 
     // Get target platform info
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_else(|_| "unknown".to_string());
