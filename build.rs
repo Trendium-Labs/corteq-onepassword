@@ -294,7 +294,10 @@ fn extract_library_from_wheel(
             .by_index(i)
             .map_err(|e| format!("Failed to read ZIP entry: {e}"))?;
 
-        let name = file.name().to_string();
+        let name = file
+            .name()
+            .map_err(|e| format!("Invalid ZIP entry name: {e}"))?
+            .to_string();
         all_files.push(name.clone());
 
         // Check if this file ends with our library name
