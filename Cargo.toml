@@ -35,7 +35,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # Token validation
-base64 = "0.22"
+base64 = "0.23"
 
 # Error handling
 thiserror = "2"
@@ -46,7 +46,7 @@ tracing = { version = "0.1", optional = true }
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 tempfile = "3"
-base64 = "0.22"
+base64 = "0.23"
 serial_test = "4.0.1"
 husky-rs = "0.1.5"
 
