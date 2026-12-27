@@ -12,7 +12,42 @@ pub type Result<T> = std::result::Result<T, Error>;
 ///
 /// Error messages are designed to be helpful for debugging while
 /// ensuring that sensitive data (tokens, secret values) is never exposed.
+///
+/// # Telling a dead token from an outage
+///
+/// Failures reported by 1Password are classified by cause, so that callers
+/// can react to them differently:
+///
+/// | Cause | Variant | [`is_auth_error`](Self::is_auth_error) | [`is_retriable`](Self::is_retriable) |
+/// |-------|---------|:---:|:---:|
+/// | Token revoked, deleted, expired or otherwise rejected | [`AuthenticationFailed`](Self::AuthenticationFailed) | yes | no |
+/// | Token cannot be parsed | [`InvalidToken`](Self::InvalidToken) | yes | no |
+/// | No permission for the vault | [`AccessDenied`](Self::AccessDenied) | yes | no |
+/// | 1Password could not be reached | [`NetworkError`](Self::NetworkError) | no | yes |
+/// | 1Password answered with a server error | [`ServiceUnavailable`](Self::ServiceUnavailable) | no | yes |
+/// | 1Password throttled the request | [`RateLimited`](Self::RateLimited) | no | yes |
+///
+/// No error is both an authentication error and retriable.
+///
+/// ```no_run
+/// use corteq_onepassword::OnePassword;
+///
+/// # async fn example(client: OnePassword) {
+/// match client.secret("op://prod/database/password").await {
+///     Ok(secret) => { /* use the secret */ }
+///     // The token will not start working again: rotate it, do not retry.
+///     Err(e) if e.is_auth_error() => eprintln!("credentials rejected: {e}"),
+///     // 1Password is unreachable, failing or throttling: retry with backoff.
+///     Err(e) if e.is_retriable() => eprintln!("temporary failure: {e}"),
+///     Err(e) => eprintln!("{e}"),
+/// }
+/// # }
+/// ```
+///
+/// This enum is `#[non_exhaustive]`: match on the variants you handle and
+/// keep a wildcard arm for the rest.
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// The `OP_SERVICE_ACCOUNT_TOKEN` environment variable is not set
     /// and no explicit token was provided via `from_token()`.
@@ -20,11 +55,20 @@ pub enum Error {
     MissingAuthToken,
 
     /// The provided token has an invalid format.
+    ///
+    /// Returned before connecting when the token does not look like a service
+    /// account token, and by `connect()` when the SDK cannot parse it.
     #[error("invalid authentication token format")]
     InvalidToken,
 
-    /// Authentication with 1Password failed.
-    /// This typically means the token is expired or revoked.
+    /// 1Password rejected the service account token.
+    ///
+    /// The token was revoked, deleted, expired, or is otherwise not accepted.
+    /// Retrying with the same token will not help.
+    ///
+    /// An unreachable or failing 1Password is never reported as this variant;
+    /// see [`NetworkError`](Self::NetworkError) and
+    /// [`ServiceUnavailable`](Self::ServiceUnavailable).
     #[error("authentication failed: {message}")]
     AuthenticationFailed {
         /// A message describing the authentication failure (never contains the token).
@@ -50,6 +94,9 @@ pub enum Error {
     },
 
     /// The requested secret was not found in 1Password.
+    ///
+    /// No vault, item, section or field matches the reference. A vault the
+    /// service account has no access to can be reported this way as well.
     #[error("secret not found: {reference}")]
     SecretNotFound {
         /// The reference that was not found.
@@ -64,10 +111,33 @@ pub enum Error {
         vault: String,
     },
 
-    /// A network error occurred while communicating with 1Password.
+    /// 1Password could not be reached.
+    ///
+    /// The request never completed: DNS failure, refused or reset connection,
+    /// TLS failure, proxy failure, or timeout. This says nothing about the
+    /// token.
     #[error("network error: {message}")]
     NetworkError {
         /// A message describing the network error.
+        message: String,
+    },
+
+    /// 1Password answered with a server-side failure (HTTP 5xx).
+    ///
+    /// This says nothing about the token.
+    #[error("1Password service unavailable: {message}")]
+    ServiceUnavailable {
+        /// A message describing the server-side failure.
+        message: String,
+    },
+
+    /// 1Password throttled the request (HTTP 429).
+    ///
+    /// Service accounts have hourly and daily request limits. Back off for
+    /// considerably longer than for a network error before trying again.
+    #[error("rate limited by 1Password: {message}")]
+    RateLimited {
+        /// A message describing the rate limit.
         message: String,
     },
 
@@ -94,15 +164,30 @@ pub enum Error {
 }
 
 impl Error {
-    /// Check if this error is retriable (e.g., transient network issues).
+    /// Check if this error is transient, so that the same call can succeed
+    /// later without any change on the caller's side.
+    ///
+    /// True when 1Password could not be reached, answered with a server
+    /// error, or throttled the request. Retry with backoff.
+    ///
+    /// Never true for an error that [`is_auth_error`](Self::is_auth_error).
     pub fn is_retriable(&self) -> bool {
         matches!(
             self,
-            Error::NetworkError { .. } | Error::SessionError { .. }
+            Error::NetworkError { .. }
+                | Error::ServiceUnavailable { .. }
+                | Error::RateLimited { .. }
+                | Error::SessionError { .. }
         )
     }
 
-    /// Check if this error indicates an authentication problem.
+    /// Check if this error indicates a problem with the credentials or their
+    /// permissions.
+    ///
+    /// Retrying will not help: the token has to be provided, replaced, or
+    /// granted access.
+    ///
+    /// Never true for an error that [`is_retriable`](Self::is_retriable).
     pub fn is_auth_error(&self) -> bool {
         matches!(
             self,
@@ -165,6 +250,22 @@ mod tests {
     fn test_is_retriable_session_error() {
         let error = Error::SessionError {
             message: "session expired".to_string(),
+        };
+        assert!(error.is_retriable());
+    }
+
+    #[test]
+    fn test_is_retriable_service_unavailable() {
+        let error = Error::ServiceUnavailable {
+            message: "internal server error".to_string(),
+        };
+        assert!(error.is_retriable());
+    }
+
+    #[test]
+    fn test_is_retriable_rate_limited() {
+        let error = Error::RateLimited {
+            message: "rate limit exceeded".to_string(),
         };
         assert!(error.is_retriable());
     }
@@ -251,6 +352,12 @@ mod tests {
             Error::NetworkError {
                 message: "timeout".to_string(),
             },
+            Error::ServiceUnavailable {
+                message: "internal server error".to_string(),
+            },
+            Error::RateLimited {
+                message: "rate limit exceeded".to_string(),
+            },
             Error::SdkError {
                 message: "internal".to_string(),
             },
@@ -264,6 +371,36 @@ mod tests {
 
         for error in non_auth {
             assert!(!error.is_auth_error(), "{error:?} should not be auth error");
+        }
+    }
+
+    #[test]
+    fn test_no_error_is_both_auth_and_retriable() {
+        let text = || "x".to_string();
+        let all = vec![
+            Error::MissingAuthToken,
+            Error::InvalidToken,
+            Error::AuthenticationFailed { message: text() },
+            Error::SessionError { message: text() },
+            Error::InvalidReference {
+                reference: text(),
+                reason: text(),
+            },
+            Error::SecretNotFound { reference: text() },
+            Error::AccessDenied { vault: text() },
+            Error::NetworkError { message: text() },
+            Error::ServiceUnavailable { message: text() },
+            Error::RateLimited { message: text() },
+            Error::SdkError { message: text() },
+            Error::LibraryLoadError { message: text() },
+            Error::JsonError { message: text() },
+        ];
+
+        for error in all {
+            assert!(
+                !(error.is_auth_error() && error.is_retriable()),
+                "{error:?} is both an auth error and retriable"
+            );
         }
     }
 
@@ -373,6 +510,26 @@ mod tests {
         let display = error.to_string();
         assert!(display.contains("network error"));
         assert!(display.contains("connection timed out"));
+    }
+
+    #[test]
+    fn test_error_display_service_unavailable() {
+        let error = Error::ServiceUnavailable {
+            message: "internal server error".to_string(),
+        };
+        let display = error.to_string();
+        assert!(display.contains("service unavailable"));
+        assert!(display.contains("internal server error"));
+    }
+
+    #[test]
+    fn test_error_display_rate_limited() {
+        let error = Error::RateLimited {
+            message: "rate limit exceeded".to_string(),
+        };
+        let display = error.to_string();
+        assert!(display.contains("rate limited"));
+        assert!(display.contains("rate limit exceeded"));
     }
 
     #[test]

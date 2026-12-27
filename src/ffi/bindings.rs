@@ -6,6 +6,7 @@
 use crate::error::{Error, Result};
 use crate::ffi::loader::NativeLibrary;
 use crate::ffi::protocol::*;
+use crate::ffi::sdk_error::Operation;
 use secrecy::{ExposeSecret, SecretString};
 use std::sync::Arc;
 use zeroize::Zeroize;
@@ -36,6 +37,11 @@ impl SdkClient {
     /// # Returns
     ///
     /// A new `SdkClient` on success, or an error if initialization fails.
+    ///
+    /// # Blocking
+    ///
+    /// Signs in over the network and blocks the calling thread while doing so.
+    /// Do not call this on an async executor thread.
     pub fn init(
         library: Arc<NativeLibrary>,
         token: &SecretString,
@@ -66,7 +72,7 @@ impl SdkClient {
         // to prevent exposure in memory dumps
         config_json.zeroize();
 
-        let client_id_str = result?;
+        let client_id_str = result.map_err(|failure| failure.into_error(Operation::Connect))?;
         let client_id = client_id_str.parse::<u64>().map_err(|e| Error::SdkError {
             message: format!("invalid client_id '{client_id_str}': {e}"),
         })?;
@@ -83,6 +89,11 @@ impl SdkClient {
     /// # Returns
     ///
     /// The secret value wrapped in `SecretString`.
+    ///
+    /// # Blocking
+    ///
+    /// Talks to 1Password over the network and blocks the calling thread
+    /// while doing so. Do not call this on an async executor thread.
     pub fn resolve_secret(&self, reference: &str) -> Result<SecretString> {
         let params = ResolveSecretParams {
             secret_reference: reference.to_string(),
@@ -92,7 +103,10 @@ impl SdkClient {
         let invocation = SdkInvocation::new(self.client_id, methods::SECRETS_RESOLVE, params);
         let request_json = invocation.to_json()?;
 
-        let mut response_json = self.library.invoke_sync(&request_json)?;
+        let mut response_json = self
+            .library
+            .invoke_sync(&request_json)
+            .map_err(|failure| failure.into_error(Operation::Resolve { reference }))?;
 
         // Parse the secret from JSON response
         let parse_result: std::result::Result<String, _> = serde_json::from_str(&response_json);
@@ -120,6 +134,11 @@ impl SdkClient {
     /// # Returns
     ///
     /// A vector of secret values in the same order as the input references.
+    ///
+    /// # Blocking
+    ///
+    /// Blocks the calling thread like [`resolve_secret`](Self::resolve_secret),
+    /// once per reference.
     pub fn resolve_secrets_batch(&self, references: &[&str]) -> Result<Vec<SecretString>> {
         if references.is_empty() {
             return Ok(Vec::new());
@@ -132,6 +151,20 @@ impl SdkClient {
             secrets.push(self.resolve_secret(reference)?);
         }
         Ok(secrets)
+    }
+}
+
+#[cfg(test)]
+impl SdkClient {
+    /// A client for a session the SDK does not know.
+    ///
+    /// Every call on it fails inside the SDK without touching the network,
+    /// which lets tests exercise the real FFI error path offline.
+    pub(crate) fn unknown_session(library: Arc<NativeLibrary>) -> Self {
+        Self {
+            client_id: u64::from(u32::MAX),
+            library,
+        }
     }
 }
 
@@ -149,6 +182,7 @@ impl Drop for SdkClient {
 mod tests {
     use super::*;
     use crate::ffi::loader::load_library;
+    use serial_test::serial;
 
     fn get_test_token() -> Option<String> {
         std::env::var("OP_SERVICE_ACCOUNT_TOKEN").ok()
@@ -156,6 +190,118 @@ mod tests {
 
     fn get_test_secret_ref() -> Option<String> {
         std::env::var("TEST_SECRET_REF").ok()
+    }
+
+    /// A token with the structure of a service account token and made-up
+    /// content, for a 1Password that cannot be reached.
+    ///
+    /// The SDK accepts it as well-formed, so it gets as far as the network.
+    fn unreachable_account_token() -> SecretString {
+        use base64::Engine;
+        let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let secret_key = ["A3", "ABCDEF", "GHJKLM", "NPQRS", "TVWXY", "Z2345", "6789A"].join("-");
+        let credentials = serde_json::json!({
+            // .invalid is reserved and never resolves (RFC 2606)
+            "signInAddress": "my.1password.invalid",
+            "email": "nobody@example.com",
+            "deviceUuid": "abcdefghijklmnopqrstuvwxyz",
+            "secretKey": secret_key,
+            "srpX": "ab".repeat(32),
+            "muk": {
+                "alg": "A256GCM",
+                "ext": true,
+                "k": engine.encode([1u8; 32]),
+                "key_ops": ["encrypt", "decrypt"],
+                "kty": "oct",
+                "kid": "mp",
+            },
+            "userAuth": {
+                "method": "SRPg-4096",
+                "alg": "PBES2g-HS256",
+                "iterations": 650_000,
+                "salt": engine.encode([2u8; 16]),
+            },
+            "throttleSecret": {
+                "seed": "cd".repeat(32),
+                "uuid": "abcdefghijklmnopqrstuvwxyz",
+            },
+        });
+        SecretString::from(format!("ops_{}", engine.encode(credentials.to_string())))
+    }
+
+    // ==========================================================================
+    // Error classification against the real library (no credentials needed)
+    //
+    // Serialized with the tests that point ONEPASSWORD_LIB_PATH elsewhere.
+    // ==========================================================================
+
+    #[test]
+    #[serial]
+    fn test_sdk_client_init_with_malformed_token_is_invalid_token() {
+        let library = load_library().expect("should load library");
+
+        // The SDK rejects this before it makes any network request
+        let result = SdkClient::init(
+            library,
+            &SecretString::from("invalid-token-12345".to_string()),
+            "test-bindings",
+            "0.1.0",
+        );
+
+        assert!(
+            matches!(result, Err(Error::InvalidToken)),
+            "expected InvalidToken, got {:?}",
+            result.err()
+        );
+    }
+
+    #[test]
+    #[serial]
+    fn test_sdk_failure_message_is_decoded() {
+        let library = load_library().expect("should load library");
+        let client = SdkClient::unknown_session(library);
+
+        let error = client
+            .resolve_secret("op://vault/item/field")
+            .expect_err("the SDK does not know this session");
+
+        // The SDK answers `{"name":"Internal","message":"...invalid client id"}`
+        // behind an 8-byte binary header. Neither the header nor the JSON
+        // envelope may leak into the message.
+        match &error {
+            Error::SdkError { message } => {
+                assert!(message.contains("invalid client id"), "{message}");
+                assert!(!message.contains('{'), "{message}");
+                assert!(!message.chars().any(char::is_control), "{message:?}");
+            }
+            other => panic!("expected SdkError, got {other:?}"),
+        }
+        assert!(!error.is_auth_error());
+        assert!(!error.is_retriable());
+    }
+
+    #[test]
+    #[serial]
+    #[ignore = "makes a network request to a reserved .invalid host"]
+    fn test_sdk_client_init_unreachable_is_network_error() {
+        let library = load_library().expect("should load library");
+
+        let result = SdkClient::init(
+            library,
+            &unreachable_account_token(),
+            "test-bindings",
+            "0.1.0",
+        );
+
+        // The SDK reports this as `{"name":"Auth", ...}`. It must not come
+        // out as an authentication failure: nothing rejected the token.
+        let error = result.err().expect("an unreachable host cannot sign in");
+        assert!(
+            matches!(error, Error::NetworkError { .. }),
+            "expected NetworkError, got {error:?}"
+        );
+        assert!(error.is_retriable());
+        assert!(!error.is_auth_error());
     }
 
     // ==========================================================================

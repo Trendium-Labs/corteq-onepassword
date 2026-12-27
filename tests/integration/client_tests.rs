@@ -110,19 +110,19 @@ async fn test_connect_with_wrong_credentials() {
         .connect()
         .await;
 
-    assert!(result.is_err(), "Should fail with wrong credentials");
+    let error = result.expect_err("Should fail with wrong credentials");
 
-    if let Err(e) = result {
-        // Should be an authentication or SDK error
-        let error_str = format!("{e:?}");
-        assert!(
-            error_str.contains("Authentication")
-                || error_str.contains("auth")
-                || error_str.contains("Sdk")
-                || error_str.contains("invalid"),
-            "Expected auth/sdk error, got: {error_str}"
-        );
-    }
+    // The SDK cannot use these credentials: this is a problem with the token,
+    // not a temporary failure
+    assert!(
+        matches!(
+            error,
+            Error::InvalidToken | Error::AuthenticationFailed { .. }
+        ),
+        "Expected a credential error, got: {error:?}"
+    );
+    assert!(error.is_auth_error());
+    assert!(!error.is_retriable());
 }
 
 #[tokio::test]
