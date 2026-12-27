@@ -580,6 +580,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn test_find_library_path_finds_bundled() {
         let path = find_library_path().expect("should find bundled library");
         assert!(path.exists(), "library path should exist: {path:?}");
@@ -604,6 +605,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn test_native_library_load_from_bundled_path() {
         let path = find_library_path().unwrap();
         let library = NativeLibrary::load(&path).expect("should load from bundled path");
