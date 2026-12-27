@@ -220,6 +220,8 @@ The `sdk_version` in `bindings.rs` uses a packed numeric format: `"XXXYYBB"`
 
 - New SDK versions may have different error messages or behavior
 - Review test assertions against new SDK behavior
+- Error classification matches on the SDK's wording: review the markers in
+  `src/ffi/sdk_error.rs` and the table in `docs/ARCHITECTURE.md`
 
 ## Questions?
 

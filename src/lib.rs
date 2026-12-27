@@ -138,6 +138,38 @@
 //! }
 //! ```
 //!
+//! ## Error Handling
+//!
+//! Failures are classified by cause, so that a token 1Password no longer
+//! accepts is never confused with 1Password being unreachable. See [`Error`]
+//! for the variants, and use [`Error::is_auth_error()`] and
+//! [`Error::is_retriable()`] to decide between rotating the token and
+//! retrying:
+//!
+//! ```no_run
+//! use corteq_onepassword::OnePassword;
+//!
+//! #[tokio::main]
+//! async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let client = OnePassword::from_env()?.connect().await?;
+//!
+//!     match client.secret("op://vault/item/field").await {
+//!         Ok(secret) => { /* use the secret */ }
+//!         Err(e) if e.is_auth_error() => eprintln!("credentials rejected: {e}"),
+//!         Err(e) if e.is_retriable() => eprintln!("temporary failure: {e}"),
+//!         Err(e) => eprintln!("{e}"),
+//!     }
+//!     Ok(())
+//! }
+//! ```
+//!
+//! ## Async Behavior
+//!
+//! The SDK does its network I/O synchronously and waits up to 30 seconds for
+//! an answer. The async methods of this crate run those calls on a blocking
+//! thread (Tokio's blocking pool, or a thread of their own under another
+//! executor), so awaiting them does not stall the async executor.
+//!
 //! ## Feature Flags
 //!
 //! - `blocking` - Enable synchronous API via [`OnePasswordBuilder::connect_blocking()`]
