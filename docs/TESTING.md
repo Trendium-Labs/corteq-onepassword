@@ -72,6 +72,15 @@ cargo test --lib ffi::uniffi_types::tests
 cargo test --lib -- --nocapture
 ```
 
+Some unit tests call the bundled native library without credentials, to check
+how its failures are decoded and classified. One of them needs the network
+stack and is ignored by default. It signs in to a reserved `.invalid` host and
+expects a network error, not an authentication failure:
+
+```bash
+cargo test --lib -- --ignored test_sdk_client_init_unreachable_is_network_error
+```
+
 ### Integration Tests (credentials required)
 
 ```bash

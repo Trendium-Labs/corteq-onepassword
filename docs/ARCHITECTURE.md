@@ -61,7 +61,9 @@ graph TD
         ffi/mod.rs --> ffi/bindings.rs
         ffi/mod.rs --> ffi/loader.rs
         ffi/bindings.rs --> ffi/protocol.rs
+        ffi/bindings.rs --> ffi/sdk_error.rs
         ffi/bindings.rs --> ffi/uniffi_types.rs
+        ffi/loader.rs --> ffi/sdk_error.rs
         ffi/loader.rs --> ffi/uniffi_types.rs
     end
 ```
@@ -77,6 +79,7 @@ graph TD
 | **bindings**     | `src/ffi/bindings.rs`     | Safe Rust wrapper over raw FFI                |
 | **loader**       | `src/ffi/loader.rs`       | Dynamic library loading                       |
 | **protocol**     | `src/ffi/protocol.rs`     | JSON serialization for SDK calls              |
+| **sdk_error**    | `src/ffi/sdk_error.rs`    | Decoding and classifying SDK failures         |
 | **uniffi_types** | `src/ffi/uniffi_types.rs` | C ABI types for UniFFI                        |
 
 ## Data Flow: Resolving a Secret
@@ -85,7 +88,7 @@ graph TD
 sequenceDiagram
     participant App as Application
     participant Client as OnePassword
-    participant Bindings as SdkClient
+    participant Bindings as SdkClient (blocking thread)
     participant Loader as NativeLibrary
     participant SDK as libop_uniffi_core
     participant Cloud as 1Password API
@@ -93,7 +96,8 @@ sequenceDiagram
     App->>Client: secret("op://vault/item/field")
     Client->>Client: Parse SecretReference
     Client->>Client: Lock async Mutex
-    Client->>Bindings: resolve_secret(reference)
+    Client->>Bindings: spawn_blocking: resolve_secret(reference)
+    Note over App,Client: executor stays free while the call runs
     Bindings->>Bindings: Build SdkInvocation JSON
     Bindings->>Loader: invoke_sync(json)
     Loader->>SDK: FFI call with RustBuffer
@@ -105,6 +109,13 @@ sequenceDiagram
     Bindings-->>Client: SecretString
     Client-->>App: SecretString
 ```
+
+The SDK call blocks its thread for the whole HTTPS exchange, up to 30 seconds
+when 1Password does not answer. It therefore runs on Tokio's blocking pool
+(`spawn_blocking`), never on an executor thread. Without a Tokio runtime it
+runs on a thread of its own. The client lock is taken before the hand-off and
+moves to the blocking thread with the call, so queued calls wait as async
+tasks and do not each occupy a blocking thread.
 
 ## Connection Flow
 
@@ -120,6 +131,7 @@ sequenceDiagram
     Builder->>Builder: Validate token format
     App->>Builder: .integration(name, version)
     App->>Builder: .connect()
+    Note over Builder,Bindings: from here on a blocking thread (spawn_blocking)
     Builder->>Loader: load_library()
     Loader->>Loader: Find bundled library
     Loader->>Loader: dlopen() native library
@@ -226,6 +238,10 @@ The client uses `Arc<Mutex<SdkClient>>` to ensure:
 - **Mutex**: Serialized access to the underlying SDK client
 - **Send + Sync**: Safe to share across thread boundaries
 
+Every SDK call runs on a blocking thread while holding the lock. A future
+dropped before its call returns does not cancel the call: it completes on the
+blocking thread, the result is discarded and the lock is released.
+
 ## Security Architecture
 
 ```mermaid
@@ -267,10 +283,13 @@ flowchart TD
         EnvVar[Missing env var]
         TokenFmt[Invalid token format]
         LibLoad[Library load failure]
-        Auth[Authentication failure]
-        Network[Network issues]
+        Auth[Token rejected by 1Password]
+        Network[1Password unreachable]
+        Server[1Password server error]
+        Throttle[1Password rate limit]
         NotFound[Secret not found]
         Access[Access denied]
+        Other[Anything else from the SDK]
     end
 
     subgraph "Error Types"
@@ -279,6 +298,8 @@ flowchart TD
         LibraryLoadError
         AuthenticationFailed
         NetworkError
+        ServiceUnavailable
+        RateLimited
         SecretNotFound
         AccessDenied
         SdkError
@@ -289,9 +310,51 @@ flowchart TD
     LibLoad --> LibraryLoadError
     Auth --> AuthenticationFailed
     Network --> NetworkError
+    Server --> ServiceUnavailable
+    Throttle --> RateLimited
     NotFound --> SecretNotFound
     Access --> AccessDenied
+    Other --> SdkError
 ```
+
+### Classifying SDK failures
+
+The SDK reports a failed call as a UniFFI-serialized error whose payload is
+JSON: `{"name": "...", "message": "..."}`. `ffi/sdk_error.rs` decodes it and
+maps it to an `Error` variant.
+
+The `name` does not identify the cause. While signing in, the SDK uses the
+name `Auth` for every failure, including the ones that have nothing to do with
+the token. These are the messages of the bundled SDK for each response to its
+sign-in request:
+
+| Response to the sign-in request      | SDK message (after `authentication error: `)                    | Error variant          |
+| ------------------------------------ | --------------------------------------------------------------- | ---------------------- |
+| HTTP 401                             | `you are not authenticated`                                     | `AuthenticationFailed` |
+| HTTP 403                             | `you don't have the right permissions to access this resource`  | `AuthenticationFailed` |
+| HTTP 400, 404                        | `bad request`, `resource not found`                             | `AuthenticationFailed` |
+| HTTP 429                             | `rate limit exceeded`                                           | `RateLimited`          |
+| HTTP 500                             | `internal server error`                                         | `ServiceUnavailable`   |
+| HTTP 503                             | `unexpected status code in response: 503 Service Unavailable`   | `ServiceUnavailable`   |
+| HTTP 408                             | `request timeout`                                               | `NetworkError`         |
+| No response (DNS, refused, reset)    | `request library compatibility issue, ... error sending request` | `NetworkError`         |
+| No response within 30 seconds        | same as above                                                   | `NetworkError`         |
+
+The classifier therefore matches the message for the transient causes first
+and only then falls back to the name. An `Auth` failure it does not recognize
+is reported as `AuthenticationFailed`.
+
+Failures while resolving a secret could not be captured the same way, because
+resolving needs a signed-in account. The classifier applies the same rules to
+them, based on the message templates found in the library: the transport and
+credential wording above is shared, a 403 becomes `AccessDenied` for the vault
+of the reference, and "no vault/item/section/field matched" becomes
+`SecretNotFound`. Confirm these against a real account when you have a test
+token at hand.
+
+This table depends on the wording of the bundled SDK version. Review it, and
+the tests in `sdk_error.rs` and `bindings.rs` that pin it, when updating the
+native library.
 
 ## Platform Support
 
@@ -330,6 +393,7 @@ src/
     ├── bindings.rs     # SdkClient - safe FFI wrapper
     ├── loader.rs       # NativeLibrary - dynamic loading
     ├── protocol.rs     # JSON serialization types
+    ├── sdk_error.rs    # SDK failure decoding and classification
     └── uniffi_types.rs # RustBuffer, RustCallStatus
 
 src/libs/               # Bundled native libraries
@@ -348,6 +412,8 @@ Separates configuration from connection, allowing validation before network call
 ### 2. Async-First with Blocking Option
 
 Primary API is async (`connect()`), with optional `connect_blocking()` for sync contexts.
+The SDK itself is synchronous, so the async methods run it on a blocking thread
+instead of the executor.
 
 ### 3. FFI Isolation
 

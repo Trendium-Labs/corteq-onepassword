@@ -1,6 +1,6 @@
 [package]
 name = "corteq-onepassword"
-version = "0.1.9"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.75"
 description = "Secure 1Password SDK wrapper with FFI bindings for Rust applications"
@@ -60,7 +60,9 @@ sha2 = "0.10"
 hex = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-zip = "9.0.5"
+# Only reads the SDK wheel from PyPI, whose entries are all deflate. Default
+# features would add bzip2, zstd, ppmd, lzma, xz, deflate64, AES and time.
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [package.metadata.docs.rs]
 all-features = true

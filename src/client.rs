@@ -13,6 +13,58 @@ use tokio::sync::Mutex;
 /// Prefix for 1Password service account tokens.
 const TOKEN_PREFIX: &str = "ops_";
 
+/// Run a blocking SDK call on a thread where blocking is allowed, and wait
+/// for its result without blocking the calling task.
+///
+/// SDK calls do network I/O synchronously and can take up to 30 seconds when
+/// 1Password does not answer. Run on an async executor thread, they would
+/// stall every other task scheduled on it for that long.
+///
+/// On a Tokio runtime the call runs on the runtime's blocking pool. Without
+/// one (another executor), it runs on a thread of its own.
+///
+/// Dropping the returned future does not interrupt the call: it runs to
+/// completion on its thread and the result is discarded.
+async fn run_blocking<T, F>(call: F) -> Result<T>
+where
+    F: FnOnce() -> Result<T> + Send + 'static,
+    T: Send + 'static,
+{
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => match runtime.spawn_blocking(call).await {
+            Ok(result) => result,
+            Err(e) => match e.try_into_panic() {
+                Ok(panic) => std::panic::resume_unwind(panic),
+                Err(_) => Err(Error::SdkError {
+                    message: "SDK call was cancelled because the runtime is shutting down"
+                        .to_string(),
+                }),
+            },
+        },
+        Err(_) => {
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            std::thread::Builder::new()
+                .name("corteq-onepassword-sdk".to_string())
+                .spawn(move || {
+                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(call));
+                    // The receiver is gone if the caller stopped waiting
+                    let _ = sender.send(outcome);
+                })
+                .map_err(|e| Error::SdkError {
+                    message: format!("failed to start a thread for the SDK call: {e}"),
+                })?;
+
+            match receiver.await {
+                Ok(Ok(result)) => result,
+                Ok(Err(panic)) => std::panic::resume_unwind(panic),
+                Err(_) => Err(Error::SdkError {
+                    message: "SDK call ended without a result".to_string(),
+                }),
+            }
+        }
+    }
+}
+
 /// Validate a 1Password service account token format.
 ///
 /// Tokens must:
@@ -131,12 +183,21 @@ impl OnePasswordBuilder {
     /// This establishes a session with 1Password using the configured
     /// service account token.
     ///
+    /// Signing in happens on a blocking thread, so awaiting this does not
+    /// stall the async executor.
+    ///
     /// # Errors
     ///
-    /// Returns an error if:
-    /// - The native library cannot be loaded
-    /// - Authentication fails (invalid or expired token)
-    /// - Network issues prevent connection
+    /// - [`Error::LibraryLoadError`] - The native library cannot be loaded
+    /// - [`Error::InvalidToken`] - The SDK cannot parse the token
+    /// - [`Error::AuthenticationFailed`] - 1Password rejected the token
+    ///   (revoked, deleted or expired)
+    /// - [`Error::NetworkError`] - 1Password could not be reached
+    /// - [`Error::ServiceUnavailable`] - 1Password answered with a server error
+    /// - [`Error::RateLimited`] - 1Password throttled the request
+    ///
+    /// The last three are transient ([`Error::is_retriable`]) and say nothing
+    /// about the token.
     ///
     /// # Examples
     ///
@@ -166,16 +227,14 @@ impl OnePasswordBuilder {
             "connecting to 1Password"
         );
 
-        // Load the native library
-        let library = load_library()?;
-
-        // Initialize the SDK client
-        let client = SdkClient::init(
-            library,
-            &self.token,
-            &integration_name,
-            &integration_version,
-        )?;
+        // Loading the library reads from disk and signing in goes over the
+        // network: keep both off the async executor.
+        let token = self.token;
+        let client = run_blocking(move || {
+            let library = load_library()?;
+            SdkClient::init(library, &token, &integration_name, &integration_version)
+        })
+        .await?;
 
         #[cfg(feature = "tracing")]
         tracing::info!("connected to 1Password");
@@ -351,12 +410,24 @@ impl OnePassword {
     /// The secret value wrapped in [`SecretString`] for secure memory handling.
     /// Use [`.expose_secret()`](ExposeSecret::expose_secret) to access the value.
     ///
+    /// The SDK call runs on a blocking thread, so awaiting this does not stall
+    /// the async executor. If the returned future is dropped early, the call
+    /// in flight still runs to completion and its result is discarded.
+    ///
     /// # Errors
     ///
     /// - [`Error::InvalidReference`] - The reference format is invalid
-    /// - [`Error::SecretNotFound`] - The secret doesn't exist
+    /// - [`Error::SecretNotFound`] - The secret doesn't exist, or is in a
+    ///   vault the service account cannot see
     /// - [`Error::AccessDenied`] - No permission to access the vault
-    /// - [`Error::NetworkError`] - Connection issues
+    /// - [`Error::AuthenticationFailed`] - 1Password no longer accepts the
+    ///   token (revoked, deleted or expired)
+    /// - [`Error::NetworkError`] - 1Password could not be reached
+    /// - [`Error::ServiceUnavailable`] - 1Password answered with a server error
+    /// - [`Error::RateLimited`] - 1Password throttled the request
+    ///
+    /// Use [`Error::is_auth_error`] and [`Error::is_retriable`] to tell a
+    /// dead token from a temporary failure.
     ///
     /// # Examples
     ///
@@ -379,8 +450,11 @@ impl OnePassword {
         #[cfg(feature = "tracing")]
         tracing::debug!(reference = %reference, "resolving secret");
 
-        let client = self.client.lock().await;
-        let result = client.resolve_secret(reference);
+        // Wait for the client here, so that queued calls do not each occupy
+        // a blocking thread, then hand it to the blocking thread.
+        let client = Arc::clone(&self.client).lock_owned().await;
+        let owned_reference = reference.to_owned();
+        let result = run_blocking(move || client.resolve_secret(&owned_reference)).await;
 
         #[cfg(feature = "tracing")]
         if result.is_ok() {
@@ -405,7 +479,8 @@ impl OnePassword {
     ///
     /// # Errors
     ///
-    /// Returns an error if any reference is invalid or cannot be resolved.
+    /// Returns an error if any reference is invalid or cannot be resolved,
+    /// with the same variants as [`secret()`](Self::secret).
     /// The error will indicate which reference failed.
     ///
     /// # Examples
@@ -442,8 +517,13 @@ impl OnePassword {
         #[cfg(feature = "tracing")]
         tracing::debug!(count = references.len(), "resolving batch of secrets");
 
-        let client = self.client.lock().await;
-        client.resolve_secrets_batch(references)
+        let client = Arc::clone(&self.client).lock_owned().await;
+        let owned_references: Vec<String> = references.iter().map(|r| (*r).to_owned()).collect();
+        run_blocking(move || {
+            let references: Vec<&str> = owned_references.iter().map(String::as_str).collect();
+            client.resolve_secrets_batch(&references)
+        })
+        .await
     }
 
     /// Resolve secrets with user-defined names.
@@ -518,6 +598,202 @@ mod tests {
     fn test_builder_is_send() {
         fn assert_send<T: Send>() {}
         assert_send::<OnePasswordBuilder>();
+    }
+
+    /// The futures must stay `Send`, or they cannot be spawned on a
+    /// multi-threaded runtime. Checked at compile time; never called.
+    #[allow(dead_code)]
+    fn futures_are_send(client: &OnePassword, builder: OnePasswordBuilder) {
+        fn assert_send<T: Send>(_: T) {}
+        assert_send(client.secret("op://vault/item/field"));
+        assert_send(client.secrets(&[]));
+        assert_send(client.secrets_named(&[]));
+        assert_send(builder.connect());
+    }
+
+    // ==========================================================================
+    // run_blocking() tests
+    // ==========================================================================
+
+    /// Drive a future to completion without an async runtime.
+    fn block_on_without_runtime<F: std::future::Future>(future: F) -> F::Output {
+        use std::task::{Context, Poll, Wake, Waker};
+
+        struct Unpark(std::thread::Thread);
+        impl Wake for Unpark {
+            fn wake(self: Arc<Self>) {
+                self.0.unpark();
+            }
+        }
+
+        let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+        let mut context = Context::from_waker(&waker);
+        let mut future = std::pin::pin!(future);
+        loop {
+            match future.as_mut().poll(&mut context) {
+                Poll::Ready(output) => return output,
+                Poll::Pending => std::thread::park(),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_run_blocking_leaves_the_executor_thread() {
+        let executor_thread = std::thread::current().id();
+        let call_thread = run_blocking(|| Ok(std::thread::current().id()))
+            .await
+            .unwrap();
+        assert_ne!(call_thread, executor_thread);
+    }
+
+    #[tokio::test]
+    async fn test_run_blocking_does_not_block_the_executor() {
+        // This runtime has a single thread, so the second future only runs
+        // while the first one is pending. A call made on the executor thread
+        // would wait for a message that nothing is able to send.
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let call = run_blocking(move || {
+            released
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .map_err(|_| Error::SdkError {
+                    message: "nothing else ran while the call was blocking".to_string(),
+                })
+        });
+
+        let (result, ()) = tokio::join!(call, async {
+            release.send(()).expect("the call is waiting");
+        });
+
+        result.expect("the executor kept running during the call");
+    }
+
+    #[tokio::test]
+    async fn test_run_blocking_returns_the_error_of_the_call() {
+        let result: Result<()> = run_blocking(|| Err(Error::InvalidToken)).await;
+        assert!(matches!(result, Err(Error::InvalidToken)));
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "bug in the call")]
+    async fn test_run_blocking_propagates_panics() {
+        let _: Result<()> = run_blocking(|| panic!("bug in the call")).await;
+    }
+
+    #[test]
+    fn test_run_blocking_works_without_a_tokio_runtime() {
+        let caller_thread = std::thread::current().id();
+        let call_thread =
+            block_on_without_runtime(run_blocking(|| Ok(std::thread::current().id()))).unwrap();
+        assert_ne!(call_thread, caller_thread);
+
+        let result: Result<()> =
+            block_on_without_runtime(run_blocking(|| Err(Error::InvalidToken)));
+        assert!(matches!(result, Err(Error::InvalidToken)));
+    }
+
+    #[test]
+    #[should_panic(expected = "bug in the call")]
+    fn test_run_blocking_propagates_panics_without_a_tokio_runtime() {
+        let _: Result<()> = block_on_without_runtime(run_blocking(|| panic!("bug in the call")));
+    }
+
+    // ==========================================================================
+    // SDK failures through the public API (real library, no credentials needed)
+    // ==========================================================================
+
+    /// A client whose session the SDK does not know, so that calls fail
+    /// inside the SDK without reaching the network.
+    ///
+    /// Tests using it are serialized with the tests that point
+    /// ONEPASSWORD_LIB_PATH elsewhere.
+    fn client_with_unknown_session() -> OnePassword {
+        let library = load_library().expect("should load library");
+        OnePassword {
+            client: Arc::new(Mutex::new(SdkClient::unknown_session(library))),
+        }
+    }
+
+    /// A token that passes this crate's format check and that the SDK
+    /// rejects as unusable before it makes any network request.
+    fn token_the_sdk_cannot_use() -> String {
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+            r#"{"signInAddress":"example.com","email":"test@test.com","deviceUuid":"123"}"#,
+        );
+        format!("ops_{payload}")
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_connect_reports_unusable_token_as_invalid_token() {
+        let result = OnePassword::from_token(token_the_sdk_cannot_use())
+            .expect("the format check accepts this token")
+            .connect()
+            .await;
+
+        let error = result.expect_err("the SDK cannot use this token");
+        assert!(
+            matches!(error, Error::InvalidToken),
+            "expected InvalidToken, got {error:?}"
+        );
+        assert!(error.is_auth_error());
+        assert!(!error.is_retriable());
+    }
+
+    #[cfg(feature = "blocking")]
+    #[test]
+    #[serial]
+    fn test_connect_blocking_reports_unusable_token_as_invalid_token() {
+        let result = OnePassword::from_token(token_the_sdk_cannot_use())
+            .expect("the format check accepts this token")
+            .connect_blocking();
+
+        assert!(
+            matches!(result, Err(Error::InvalidToken)),
+            "expected InvalidToken, got {:?}",
+            result.err()
+        );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_secret_reports_sdk_failure_as_typed_error() {
+        let client = client_with_unknown_session();
+
+        let error = client
+            .secret("op://vault/item/field")
+            .await
+            .expect_err("the SDK does not know this session");
+
+        assert!(
+            matches!(error, Error::SdkError { .. }),
+            "expected SdkError, got {error:?}"
+        );
+        assert!(!error.is_auth_error());
+        assert!(!error.is_retriable());
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_secrets_reports_sdk_failure_and_releases_the_client() {
+        let client = client_with_unknown_session();
+
+        let first = client.secrets(&["op://vault/item/a", "op://vault/item/b"]);
+        assert!(matches!(first.await, Err(Error::SdkError { .. })));
+
+        // The client lock travels to the blocking thread with the call. A
+        // second call only completes if the first one gave it back.
+        let second = client.secrets_named(&[("a", "op://vault/item/a")]);
+        assert!(matches!(second.await, Err(Error::SdkError { .. })));
+    }
+
+    #[test]
+    #[serial]
+    fn test_secret_works_without_a_tokio_runtime() {
+        let client = client_with_unknown_session();
+
+        let result = block_on_without_runtime(client.secret("op://vault/item/field"));
+
+        assert!(matches!(result, Err(Error::SdkError { .. })));
     }
 
     #[test]

@@ -4,7 +4,8 @@
 //! at runtime using the `libloading` crate. The library uses UniFFI-generated
 //! bindings with RustBuffer-based data passing.
 
-use super::uniffi_types::{ForeignBytes, RustBuffer, RustCallStatus, CALL_SUCCESS};
+use super::sdk_error::SdkFailure;
+use super::uniffi_types::{ForeignBytes, RustBuffer, RustCallStatus};
 use crate::error::{Error, Result};
 use libloading::{Library, Symbol};
 use std::ffi::c_void;
@@ -78,6 +79,12 @@ type FutureCompleteRustBufferFn =
 ///
 /// Frees an async future handle.
 type FutureFreeRustBufferFn = unsafe extern "C" fn(handle: *mut c_void);
+
+/// Result of a call into the SDK.
+///
+/// The failure is left unclassified here: turning it into the crate's public
+/// error needs to know which operation failed, which the caller does.
+pub(crate) type SdkResult<T> = std::result::Result<T, SdkFailure>;
 
 /// Wrapper around the loaded native library.
 ///
@@ -228,7 +235,7 @@ impl NativeLibrary {
     ///
     /// The returned buffer is owned by Rust and must be freed or passed
     /// to an FFI function that takes ownership.
-    fn string_to_rustbuffer(&self, s: &str) -> Result<RustBuffer> {
+    fn string_to_rustbuffer(&self, s: &str) -> SdkResult<RustBuffer> {
         let bytes = s.as_bytes();
         let foreign_bytes = ForeignBytes {
             len: bytes.len() as i32,
@@ -241,15 +248,7 @@ impl NativeLibrary {
         let buffer = unsafe { (self.rustbuffer_from_bytes)(foreign_bytes, &mut call_status) };
 
         if !call_status.is_success() {
-            let error_msg = self.extract_error_message(&call_status);
-            // SAFETY: We checked that call failed, so error_buf is initialized
-            let error_buf = unsafe { call_status.take_error_buf() };
-            if !error_buf.is_empty() {
-                self.free_rustbuffer(error_buf);
-            }
-            return Err(Error::SdkError {
-                message: error_msg.unwrap_or_else(|| "failed to allocate buffer".to_string()),
-            });
+            return Err(self.take_failure(&mut call_status));
         }
 
         Ok(buffer)
@@ -287,39 +286,30 @@ impl NativeLibrary {
         // We ignore errors from free - there's nothing we can do about them
     }
 
-    /// Extract error message from a RustCallStatus.
+    /// Decode the error reported by a failed call and free its buffer.
     ///
-    /// # Safety
-    ///
-    /// This should only be called when `status.code != CALL_SUCCESS`.
-    fn extract_error_message(&self, status: &RustCallStatus) -> Option<String> {
-        if status.code == CALL_SUCCESS {
-            return None;
-        }
+    /// Must only be called when `status` is not successful.
+    fn take_failure(&self, status: &mut RustCallStatus) -> SdkFailure {
+        debug_assert!(!status.is_success());
 
-        // SAFETY: We checked that code indicates an error, so error_buf is initialized
-        let error_buf = unsafe { status.error_buf() };
+        // SAFETY: The call failed, so error_buf is initialized
+        let error_buf = unsafe { status.take_error_buf() };
+        // SAFETY: error_buf was set by the FFI call and is not freed before
+        // decode() has copied what it needs out of it
+        let failure = SdkFailure::decode(status.code, unsafe { error_buf.as_slice() });
+        self.free_rustbuffer(error_buf);
 
-        // The error_buf contains serialized error data
-        // For now, we'll try to read it as UTF-8 text
-        if error_buf.is_empty() {
-            return Some(match status.code {
-                1 => "SDK error (no details)".to_string(),
-                2 => "SDK panicked".to_string(),
-                _ => format!("Unknown error code: {}", status.code),
-            });
-        }
-
-        // SAFETY: error_buf was set by the FFI call and we verified it's not empty
-        let bytes = unsafe { error_buf.as_slice() };
-        Some(String::from_utf8_lossy(bytes).into_owned())
+        failure
     }
 
     /// Initialize a new client session.
     ///
     /// This is an async operation internally - we poll the future until complete.
     /// Returns the client_id as a string.
-    pub fn init_client(&self, config_json: &str) -> Result<String> {
+    ///
+    /// Blocks the calling thread until the SDK has signed in or given up,
+    /// which takes up to 30 seconds when 1Password does not answer.
+    pub fn init_client(&self, config_json: &str) -> SdkResult<String> {
         let config_buffer = self.string_to_rustbuffer(config_json)?;
 
         // Call init_client which returns a future handle (no call_status for async start)
@@ -327,9 +317,7 @@ impl NativeLibrary {
         let future_handle = unsafe { (self.init_client)(config_buffer) };
 
         if future_handle.is_null() {
-            return Err(Error::AuthenticationFailed {
-                message: "init_client returned null future handle".to_string(),
-            });
+            return Err(SdkFailure::ffi("init_client returned null future handle"));
         }
 
         // Poll the future until ready using a blocking approach
@@ -347,22 +335,12 @@ impl NativeLibrary {
 
         // Check for errors
         if !call_status.is_success() {
-            let error_msg = self.extract_error_message(&call_status);
-            // SAFETY: We checked that call failed, so error_buf is initialized
-            let error_buf = unsafe { call_status.take_error_buf() };
-            if !error_buf.is_empty() {
-                self.free_rustbuffer(error_buf);
-            }
-            return Err(Error::AuthenticationFailed {
-                message: error_msg.unwrap_or_else(|| "unknown error".to_string()),
-            });
+            return Err(self.take_failure(&mut call_status));
         }
 
         // Extract the client_id string from the result buffer
         self.rustbuffer_to_string(result_buffer)
-            .ok_or_else(|| Error::AuthenticationFailed {
-                message: "empty client_id from SDK".to_string(),
-            })
+            .ok_or_else(|| SdkFailure::ffi("empty client_id from SDK"))
     }
 
     /// Poll a future until it's ready using a blocking approach.
@@ -420,7 +398,10 @@ impl NativeLibrary {
     /// Invoke an SDK method synchronously.
     ///
     /// The client_id must be included in the JSON payload as `invocation.clientId`.
-    pub fn invoke_sync(&self, method_json: &str) -> Result<String> {
+    ///
+    /// Blocks the calling thread for the duration of the SDK's network
+    /// requests, which is up to 30 seconds each when 1Password does not answer.
+    pub fn invoke_sync(&self, method_json: &str) -> SdkResult<String> {
         let method_buffer = self.string_to_rustbuffer(method_json)?;
 
         let mut call_status = RustCallStatus::new();
@@ -429,23 +410,13 @@ impl NativeLibrary {
         let result_buffer = unsafe { (self.invoke_sync)(method_buffer, &mut call_status) };
 
         if !call_status.is_success() {
-            let error_msg = self.extract_error_message(&call_status);
-            // SAFETY: We checked that call failed, so error_buf is initialized
-            let error_buf = unsafe { call_status.take_error_buf() };
-            if !error_buf.is_empty() {
-                self.free_rustbuffer(error_buf);
-            }
             // NOTE: Don't free result_buffer on error - it's undefined/invalid in that case
-            return Err(Error::SdkError {
-                message: error_msg.unwrap_or_else(|| "invocation failed".to_string()),
-            });
+            return Err(self.take_failure(&mut call_status));
         }
 
         // Convert and free the result buffer
         let response = self.rustbuffer_to_string(result_buffer);
-        response.ok_or_else(|| Error::SdkError {
-            message: "empty response from SDK".to_string(),
-        })
+        response.ok_or_else(|| SdkFailure::ffi("empty response from SDK"))
     }
 
     /// Release a client session.
@@ -609,6 +580,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn test_find_library_path_finds_bundled() {
         let path = find_library_path().expect("should find bundled library");
         assert!(path.exists(), "library path should exist: {path:?}");
@@ -633,6 +605,7 @@ mod tests {
     }
 
     #[test]
+    #[serial]
     fn test_native_library_load_from_bundled_path() {
         let path = find_library_path().unwrap();
         let library = NativeLibrary::load(&path).expect("should load from bundled path");

@@ -42,7 +42,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-corteq-onepassword = "0.1"
+corteq-onepassword = "0.2"
 ```
 
 ## Installing from crates.io
@@ -174,7 +174,7 @@ tokio::join!(
 
 ```toml
 [dependencies]
-corteq-onepassword = { version = "0.1", features = ["blocking"] }
+corteq-onepassword = { version = "0.2", features = ["blocking"] }
 ```
 
 ## Platform Support
@@ -281,6 +281,50 @@ match client.secret("op://vault/item/field").await {
     }
 }
 ```
+
+`Error` is `#[non_exhaustive]`, so keep a wildcard arm.
+
+### A dead token is not an outage
+
+Failures reported by 1Password are classified by cause. A revoked token and an
+unreachable 1Password need opposite reactions, and they never share a variant:
+
+| Cause                                                 | Variant                | `is_auth_error()` | `is_retriable()` |
+| ----------------------------------------------------- | ---------------------- | :---------------: | :--------------: |
+| Token revoked, deleted, expired or otherwise rejected | `AuthenticationFailed` |        yes        |        no        |
+| Token cannot be parsed                                | `InvalidToken`         |        yes        |        no        |
+| No permission for the vault                           | `AccessDenied`         |        yes        |        no        |
+| 1Password could not be reached (DNS, TLS, timeout)    | `NetworkError`         |        no         |       yes        |
+| 1Password answered with a server error (HTTP 5xx)     | `ServiceUnavailable`   |        no         |       yes        |
+| 1Password throttled the request (HTTP 429)            | `RateLimited`          |        no         |       yes        |
+
+```rust
+match client.secret("op://vault/item/field").await {
+    Ok(secret) => { /* use secret */ },
+    // The token will not start working again: rotate it, do not retry.
+    Err(e) if e.is_auth_error() => alert_and_stop(e),
+    // Temporary: retry with backoff. Back off longer for `RateLimited`.
+    Err(e) if e.is_retriable() => retry_later(e),
+    Err(e) => fail(e),
+}
+```
+
+The same classification applies to `connect()`.
+
+A vault the service account cannot see looks like a vault that does not exist,
+so a missing vault permission can surface as `SecretNotFound` instead of
+`AccessDenied`.
+
+## Async Behavior
+
+The 1Password SDK does its network I/O synchronously and waits up to 30 seconds
+for an answer. `connect()`, `secret()`, `secrets()` and `secrets_named()` run
+those calls on a blocking thread (Tokio's blocking pool), so awaiting them
+never stalls your async executor, including a single-threaded one.
+
+Dropping one of these futures does not interrupt an SDK call that is already
+in flight: it finishes on its thread and the result is discarded. Calls on one
+client run one at a time.
 
 ## Troubleshooting
 

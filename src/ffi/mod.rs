@@ -6,6 +6,7 @@
 pub(crate) mod bindings;
 pub(crate) mod loader;
 pub(crate) mod protocol;
+pub(crate) mod sdk_error;
 pub(crate) mod uniffi_types;
 
 // Re-export commonly used items
