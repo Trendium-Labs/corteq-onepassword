@@ -122,7 +122,7 @@ First add the crate to your dependencies.
 
 ```toml
 [dependencies]
-corteq-onepassword = "0.2"
+corteq-onepassword = "0.3"
 sqlx = { version = "0.8", features = ["runtime-tokio", "postgres"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde = { version = "1", features = ["derive"] }
