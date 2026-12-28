@@ -129,13 +129,14 @@ When a new version of the 1Password SDK is released on PyPI, follow these steps 
 
 ### Files to Update
 
-Three files contain version information that must stay in sync:
+Four files contain version information that must stay in sync:
 
-| File                       | Line | Variable      | Example     |
-| -------------------------- | ---- | ------------- | ----------- |
-| `build.rs`                 | 13   | `SDK_VERSION` | `"0.3.2"`   |
-| `scripts/download-libs.sh` | 11   | `SDK_VERSION` | `"0.3.2"`   |
-| `src/ffi/bindings.rs`      | 50   | `sdk_version` | `"0030201"` |
+| File                       | Line       | Variable      | Example     |
+| -------------------------- | ---------- | ------------- | ----------- |
+| `build.rs`                 | 13         | `SDK_VERSION` | `"0.5.0"`   |
+| `scripts/download-libs.sh` | 11         | `SDK_VERSION` | `"0.5.0"`   |
+| `src/ffi/bindings.rs`      | 56         | `sdk_version` | `"0050001"` |
+| `src/ffi/loader.rs`        | tests (x4) | `sdkVersion`  | `"0050001"` |
 
 ### SDK Version Format
 
@@ -151,8 +152,12 @@ The `sdk_version` in `bindings.rs` uses a packed numeric format: `"XXXYYBB"`
 | ----------- | ------------------ |
 | 0.3.2       | `"0030201"`        |
 | 0.4.0       | `"0040001"`        |
+| 0.5.0       | `"0050001"`        |
 | 1.0.0       | `"1000001"`        |
 | 1.2.3       | `"1020301"`        |
+
+The authoritative value is `SDK_BUILD_NUMBER` in `onepassword/build_number.py`
+inside the wheel of the version you are updating to.
 
 ### Update Process
 
@@ -162,19 +167,19 @@ The `sdk_version` in `bindings.rs` uses a packed numeric format: `"XXXYYBB"`
 
 2. **Update version constants**
 
-   Edit the three files listed above with the new version number.
+   Edit the files listed above with the new version number.
 
    ```bash
-   # Example: Updating from 0.3.2 to 0.4.0
+   # Example: Updating from 0.3.2 to 0.5.0
 
    # build.rs
-   const SDK_VERSION: &str = "0.4.0";
+   const SDK_VERSION: &str = "0.5.0";
 
    # scripts/download-libs.sh
-   SDK_VERSION="0.4.0"
+   SDK_VERSION="0.5.0"
 
-   # src/ffi/bindings.rs (in InitClientParams)
-   sdk_version: "0040001".to_string(),
+   # src/ffi/bindings.rs (in InitClientParams) and the tests in src/ffi/loader.rs
+   sdk_version: "0050001".to_string(),
    ```
 
 3. **Download new libraries**

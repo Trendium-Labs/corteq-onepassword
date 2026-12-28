@@ -684,7 +684,7 @@ mod tests {
         let config = serde_json::json!({
             "serviceAccountToken": token,
             "programmingLanguage": "Rust",
-            "sdkVersion": "0030201",
+            "sdkVersion": "0050001",
             "integrationName": "test-loader",
             "integrationVersion": "0.1.0",
             "requestLibraryName": "reqwest",
@@ -719,7 +719,7 @@ mod tests {
         let config = serde_json::json!({
             "serviceAccountToken": "invalid-token-12345",
             "programmingLanguage": "Rust",
-            "sdkVersion": "0030201",
+            "sdkVersion": "0050001",
             "integrationName": "test-loader",
             "integrationVersion": "0.1.0",
             "requestLibraryName": "reqwest",
@@ -746,7 +746,7 @@ mod tests {
         let config = serde_json::json!({
             "serviceAccountToken": token,
             "programmingLanguage": "Rust",
-            "sdkVersion": "0030201",
+            "sdkVersion": "0050001",
             "integrationName": "test-loader",
             "integrationVersion": "0.1.0",
             "requestLibraryName": "reqwest",
@@ -793,7 +793,7 @@ mod tests {
         let config = serde_json::json!({
             "serviceAccountToken": token,
             "programmingLanguage": "Rust",
-            "sdkVersion": "0030201",
+            "sdkVersion": "0050001",
             "integrationName": "test-loader",
             "integrationVersion": "0.1.0",
             "requestLibraryName": "reqwest",
