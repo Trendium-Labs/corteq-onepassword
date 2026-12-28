@@ -42,7 +42,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-corteq-onepassword = "0.1"
+corteq-onepassword = "0.2"
 ```
 
 ## Installing from crates.io
@@ -174,7 +174,7 @@ tokio::join!(
 
 ```toml
 [dependencies]
-corteq-onepassword = { version = "0.1", features = ["blocking"] }
+corteq-onepassword = { version = "0.2", features = ["blocking"] }
 ```
 
 ## Platform Support
