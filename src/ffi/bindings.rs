@@ -52,8 +52,8 @@ impl SdkClient {
             service_account_token: SecretString::from(token.expose_secret().to_string()),
             programming_language: "Rust".to_string(),
             // SDK version must match the native library's build number format
-            // "0030201" = version 0.3.2, build 01 (matching Python SDK's libop_uniffi_core.so)
-            sdk_version: "0030201".to_string(),
+            // "0050001" = version 0.5.0, build 01 (matching Python SDK's libop_uniffi_core.so)
+            sdk_version: "0050001".to_string(),
             integration_name: integration_name.to_string(),
             integration_version: integration_version.to_string(),
             request_library_name: "reqwest".to_string(),

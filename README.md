@@ -179,14 +179,17 @@ corteq-onepassword = { version = "0.2", features = ["blocking"] }
 
 ## Platform Support
 
-| Platform | Architecture | Status                  |
-| -------- | ------------ | ----------------------- |
-| Linux    | x86_64       | ✅ Supported            |
-| Linux    | aarch64      | ✅ Supported            |
-| macOS    | x86_64       | ✅ Supported            |
-| macOS    | aarch64      | ✅ Supported            |
-| Windows  | -            | ❌ Not supported        |
-| Alpine   | -            | ❌ Not supported (musl) |
+| Platform | Architecture | Status                   |
+| -------- | ------------ | ------------------------ |
+| Linux    | x86_64       | ✅ Supported             |
+| Linux    | aarch64      | ✅ Supported             |
+| macOS    | x86_64       | ✅ Supported (macOS 14+) |
+| macOS    | aarch64      | ✅ Supported (macOS 14+) |
+| Windows  | -            | ❌ Not supported         |
+| Alpine   | -            | ❌ Not supported (musl)  |
+
+The macOS libraries of 1Password SDK 0.5.0 declare macOS 14.0 as their minimum
+version (SDK 0.3.2: macOS 11.3).
 
 ## Build Process
 
@@ -202,10 +205,10 @@ This repository includes pre-downloaded libraries for all supported platforms in
 
 ```
 src/libs/
-├── linux-x86_64/libop_uniffi_core.so      (~18MB)
-├── linux-aarch64/libop_uniffi_core.so     (~17MB)
-├── macos-x86_64/libop_uniffi_core.dylib   (~16MB)
-└── macos-aarch64/libop_uniffi_core.dylib  (~15MB)
+├── linux-x86_64/libop_uniffi_core.so      (~30MB)
+├── linux-aarch64/libop_uniffi_core.so     (~27MB)
+├── macos-x86_64/libop_uniffi_core.dylib   (~28MB)
+└── macos-aarch64/libop_uniffi_core.dylib  (~26MB)
 ```
 
 These files are tracked with **Git LFS** due to their size. After cloning:

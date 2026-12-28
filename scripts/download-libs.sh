@@ -8,7 +8,7 @@
 
 set -euo pipefail
 
-SDK_VERSION="0.3.2"
+SDK_VERSION="0.5.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 LIBS_DIR="$PROJECT_ROOT/src/libs"

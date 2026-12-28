@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// 1Password SDK version to download.
-const SDK_VERSION: &str = "0.3.2";
+const SDK_VERSION: &str = "0.5.0";
 
 /// Platform-specific configuration for library download.
 struct PlatformConfig {
