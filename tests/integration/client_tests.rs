@@ -74,13 +74,27 @@ fn test_builder_integration_method() {
 
 #[tokio::test]
 #[ignore = "requires valid OP_SERVICE_ACCOUNT_TOKEN"]
-async fn test_connect_with_valid_token() {
+async fn test_read_with_valid_token() {
     skip_if_no_token!();
 
     let result = OnePassword::from_env()
         .expect("token should be set")
         .integration("integration-test", "0.1.0")
-        .connect()
+        .read()
+        .await;
+
+    assert!(result.is_ok(), "Failed to connect: {:?}", result.err());
+}
+
+#[tokio::test]
+#[ignore = "requires valid OP_SERVICE_ACCOUNT_TOKEN"]
+async fn test_write_with_valid_token() {
+    skip_if_no_token!();
+
+    let result = OnePassword::from_env()
+        .expect("token should be set")
+        .integration("integration-test", "0.1.0")
+        .write()
         .await;
 
     assert!(result.is_ok(), "Failed to connect: {:?}", result.err());
@@ -107,7 +121,7 @@ async fn test_connect_with_wrong_credentials() {
     let result = OnePassword::from_token(&fake_token)
         .expect("valid format should be accepted")
         .integration("integration-test", "0.1.0")
-        .connect()
+        .read()
         .await;
 
     let error = result.expect_err("Should fail with wrong credentials");
@@ -130,19 +144,19 @@ async fn test_connect_with_wrong_credentials() {
 async fn test_client_is_send_sync() {
     skip_if_no_token!();
 
-    let client = OnePassword::from_env()
+    let reader = OnePassword::from_env()
         .expect("token should be set")
-        .connect()
+        .read()
         .await
         .expect("connect should succeed");
 
     // Verify Send + Sync by moving to another task
-    let client = std::sync::Arc::new(client);
-    let client_clone = client.clone();
+    let reader = std::sync::Arc::new(reader);
+    let reader_clone = reader.clone();
 
     let handle = tokio::spawn(async move {
         // If this compiles, the client is Send + Sync
-        let _ = &client_clone;
+        let _ = &reader_clone;
     });
 
     handle.await.unwrap();
@@ -160,7 +174,7 @@ fn test_connect_blocking() {
     let result = OnePassword::from_env()
         .expect("token should be set")
         .integration("blocking-test", "0.1.0")
-        .connect_blocking();
+        .read_blocking();
 
     assert!(result.is_ok(), "Failed to connect: {:?}", result.err());
 }

@@ -30,10 +30,10 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// No error is both an authentication error and retriable.
 ///
 /// ```no_run
-/// use corteq_onepassword::OnePassword;
+/// use corteq_onepassword::OnePasswordReader;
 ///
-/// # async fn example(client: OnePassword) {
-/// match client.secret("op://prod/database/password").await {
+/// # async fn example(reader: OnePasswordReader) {
+/// match reader.secret("op://prod/database/password").await {
 ///     Ok(secret) => { /* use the secret */ }
 ///     // The token will not start working again: rotate it, do not retry.
 ///     Err(e) if e.is_auth_error() => eprintln!("credentials rejected: {e}"),
@@ -153,6 +153,22 @@ pub enum Error {
     LibraryLoadError {
         /// A message describing the library loading error.
         message: String,
+    },
+
+    /// The item configuration passed to create or update is invalid.
+    #[error("invalid item configuration: {reason}")]
+    InvalidItemConfig {
+        /// A description of the validation failure.
+        reason: String,
+    },
+
+    /// The item to update was not found.
+    #[error("item not found in vault '{vault_id}': {item_id}")]
+    ItemNotFound {
+        /// The vault that was searched.
+        vault_id: String,
+        /// The item ID that was not found.
+        item_id: String,
     },
 
     /// JSON serialization or deserialization error.
@@ -289,6 +305,13 @@ mod tests {
             Error::AccessDenied {
                 vault: "private".to_string(),
             },
+            Error::InvalidItemConfig {
+                reason: "missing title".to_string(),
+            },
+            Error::ItemNotFound {
+                vault_id: "vault-1".to_string(),
+                item_id: "item-1".to_string(),
+            },
             Error::SdkError {
                 message: "internal".to_string(),
             },
@@ -358,6 +381,13 @@ mod tests {
             Error::RateLimited {
                 message: "rate limit exceeded".to_string(),
             },
+            Error::InvalidItemConfig {
+                reason: "missing title".to_string(),
+            },
+            Error::ItemNotFound {
+                vault_id: "vault-1".to_string(),
+                item_id: "item-1".to_string(),
+            },
             Error::SdkError {
                 message: "internal".to_string(),
             },
@@ -391,6 +421,11 @@ mod tests {
             Error::NetworkError { message: text() },
             Error::ServiceUnavailable { message: text() },
             Error::RateLimited { message: text() },
+            Error::InvalidItemConfig { reason: text() },
+            Error::ItemNotFound {
+                vault_id: text(),
+                item_id: text(),
+            },
             Error::SdkError { message: text() },
             Error::LibraryLoadError { message: text() },
             Error::JsonError { message: text() },
@@ -560,6 +595,28 @@ mod tests {
         let display = error.to_string();
         assert!(display.contains("JSON error"));
         assert!(display.contains("unexpected token"));
+    }
+
+    #[test]
+    fn test_error_display_invalid_item_config() {
+        let error = Error::InvalidItemConfig {
+            reason: "title must not be empty".to_string(),
+        };
+        let display = error.to_string();
+        assert!(display.contains("invalid item configuration"));
+        assert!(display.contains("title must not be empty"));
+    }
+
+    #[test]
+    fn test_error_display_item_not_found() {
+        let error = Error::ItemNotFound {
+            vault_id: "vault-abc".to_string(),
+            item_id: "item-xyz".to_string(),
+        };
+        let display = error.to_string();
+        assert!(display.contains("item not found"));
+        assert!(display.contains("vault-abc"));
+        assert!(display.contains("item-xyz"));
     }
 
     // ==========================================================================
