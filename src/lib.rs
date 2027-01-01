@@ -20,14 +20,14 @@
 //!
 //! #[tokio::main]
 //! async fn main() -> Result<(), Box<dyn std::error::Error>> {
-//!     // Create client from OP_SERVICE_ACCOUNT_TOKEN environment variable
-//!     let client = OnePassword::from_env()?
+//!     // Create a read-only client from OP_SERVICE_ACCOUNT_TOKEN
+//!     let reader = OnePassword::from_env()?
 //!         .integration("my-app", "1.0.0")
-//!         .connect()
+//!         .read()
 //!         .await?;
 //!
 //!     // Resolve a secret
-//!     let api_key = client.secret("op://vault/item/api-key").await?;
+//!     let api_key = reader.secret("op://vault/item/api-key").await?;
 //!
 //!     // Use the secret (expose only when needed)
 //!     println!("API key length: {}", api_key.expose_secret().len());
@@ -56,7 +56,7 @@
 //!
 //! #[tokio::main]
 //! async fn main() -> Result<(), Box<dyn std::error::Error>> {
-//!     let client = OnePassword::from_env()?.connect().await?;
+//!     let reader = OnePassword::from_env()?.read().await?;
 //!     Ok(())
 //! }
 //! ```
@@ -71,8 +71,8 @@
 //! #[tokio::main]
 //! async fn main() -> Result<(), Box<dyn std::error::Error>> {
 //!     let token = std::env::var("MY_TOKEN")?;
-//!     let client = OnePassword::from_token(&token)?
-//!         .connect()
+//!     let reader = OnePassword::from_token(&token)?
+//!         .read()
 //!         .await?;
 //!     Ok(())
 //! }
@@ -94,17 +94,17 @@
 //!
 //! #[tokio::main]
 //! async fn main() -> Result<(), Box<dyn std::error::Error>> {
-//!     let client = OnePassword::from_env()?.connect().await?;
+//!     let reader = OnePassword::from_env()?.read().await?;
 //!
 //!     // Batch resolution (returns Vec)
-//!     let secrets = client.secrets(&[
+//!     let secrets = reader.secrets(&[
 //!         "op://prod/db/host",
 //!         "op://prod/db/user",
 //!         "op://prod/db/pass",
 //!     ]).await?;
 //!
 //!     // Named resolution (returns SecretMap)
-//!     let secrets = client.secrets_named(&[
+//!     let secrets = reader.secrets_named(&[
 //!         ("host", "op://prod/db/host"),
 //!         ("user", "op://prod/db/user"),
 //!         ("pass", "op://prod/db/pass"),
@@ -125,14 +125,14 @@
 //!
 //! #[tokio::main]
 //! async fn main() -> Result<(), Box<dyn std::error::Error>> {
-//!     let client = Arc::new(OnePassword::from_env()?.connect().await?);
+//!     let reader = Arc::new(OnePassword::from_env()?.read().await?);
 //!
-//!     let client1 = Arc::clone(&client);
-//!     let client2 = Arc::clone(&client);
+//!     let r1 = Arc::clone(&reader);
+//!     let r2 = Arc::clone(&reader);
 //!
 //!     tokio::join!(
-//!         async move { client1.secret("op://vault/item/field1").await },
-//!         async move { client2.secret("op://vault/item/field2").await },
+//!         async move { r1.secret("op://vault/item/field1").await },
+//!         async move { r2.secret("op://vault/item/field2").await },
 //!     );
 //!     Ok(())
 //! }
@@ -151,9 +151,9 @@
 //!
 //! #[tokio::main]
 //! async fn main() -> Result<(), Box<dyn std::error::Error>> {
-//!     let client = OnePassword::from_env()?.connect().await?;
+//!     let reader = OnePassword::from_env()?.read().await?;
 //!
-//!     match client.secret("op://vault/item/field").await {
+//!     match reader.secret("op://vault/item/field").await {
 //!         Ok(secret) => { /* use the secret */ }
 //!         Err(e) if e.is_auth_error() => eprintln!("credentials rejected: {e}"),
 //!         Err(e) if e.is_retriable() => eprintln!("temporary failure: {e}"),
@@ -172,7 +172,8 @@
 //!
 //! ## Feature Flags
 //!
-//! - `blocking` - Enable synchronous API via [`OnePasswordBuilder::connect_blocking()`]
+//! - `blocking` - Enable synchronous API via [`OnePasswordBuilder::read_blocking()`]
+//!   and [`OnePasswordBuilder::write_blocking()`]
 //! - `tracing` - Enable tracing spans for observability
 //!
 //! ## Security
@@ -202,13 +203,17 @@
 mod client;
 mod error;
 mod ffi;
+mod item;
 mod secret;
 
 // Public API
-pub use client::{OnePassword, OnePasswordBuilder};
+pub use client::{OnePassword, OnePasswordBuilder, OnePasswordReader, OnePasswordWriter};
 pub use error::{Error, Result};
+pub use item::{
+    CreateItemBuilder, FieldType, ItemCategory, ItemCreateResult, ItemField, ItemUpdateResult,
+    UpdateItemBuilder,
+};
 pub use secret::{SecretMap, SecretReference};
 
 // Re-export secrecy types for user convenience
-// This allows users to import everything they need from this crate
 pub use secrecy::{ExposeSecret, SecretString};

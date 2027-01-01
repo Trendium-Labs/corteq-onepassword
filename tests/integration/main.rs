@@ -24,4 +24,5 @@
 //! ```
 
 mod client_tests;
+mod item_tests;
 mod secret_tests;
