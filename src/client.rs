@@ -1,9 +1,12 @@
 //! 1Password client implementation.
 //!
-//! This module provides the main `OnePassword` client and its builder.
+//! This module provides the connection entry point ([`OnePassword`]), the
+//! read-only client ([`OnePasswordReader`]) and the read-write client
+//! ([`OnePasswordWriter`]).
 
 use crate::error::{Error, Result};
 use crate::ffi::{load_library, SdkClient};
+use crate::item::{CreateItemBuilder, ItemCreateResult, ItemUpdateResult, UpdateItemBuilder};
 use crate::secret::{SecretMap, SecretReference};
 use base64::Engine;
 use secrecy::SecretString;
@@ -102,11 +105,10 @@ fn validate_token(token: &str) -> Result<()> {
     Ok(())
 }
 
-/// Builder for configuring and creating a `OnePassword` client.
+/// Builder for configuring and creating a 1Password client.
 ///
 /// Use [`OnePassword::from_env()`] or [`OnePassword::from_token()`] to create a builder,
-/// then configure it and call [`connect()`](OnePasswordBuilder::connect) to establish
-/// the connection.
+/// then call [`.read()`](Self::read) or [`.write()`](Self::write) to connect.
 ///
 /// # Examples
 ///
@@ -115,17 +117,17 @@ fn validate_token(token: &str) -> Result<()> {
 ///
 /// #[tokio::main]
 /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
-///     // From environment variable
-///     let client = OnePassword::from_env()?
+///     // Read-only client from environment variable
+///     let reader = OnePassword::from_env()?
 ///         .integration("my-app", "1.0.0")
-///         .connect()
+///         .read()
 ///         .await?;
 ///
-///     // From explicit token (use env var in production)
+///     // Read-write client from explicit token
 ///     let token = std::env::var("MY_TOKEN")?;
-///     let client = OnePassword::from_token(&token)?
+///     let writer = OnePassword::from_token(&token)?
 ///         .integration("my-app", "1.0.0")
-///         .connect()
+///         .write()
 ///         .await?;
 ///     Ok(())
 /// }
@@ -165,9 +167,9 @@ impl OnePasswordBuilder {
     ///
     /// #[tokio::main]
     /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    ///     let client = OnePassword::from_env()?
+    ///     let reader = OnePassword::from_env()?
     ///         .integration("contact-guard", "2.1.0")
-    ///         .connect()
+    ///         .read()
     ///         .await?;
     ///     Ok(())
     /// }
@@ -178,10 +180,7 @@ impl OnePasswordBuilder {
         self
     }
 
-    /// Connect to 1Password and create the client.
-    ///
-    /// This establishes a session with 1Password using the configured
-    /// service account token.
+    /// Connect to 1Password and return a read-only client.
     ///
     /// Signing in happens on a blocking thread, so awaiting this does not
     /// stall the async executor.
@@ -198,21 +197,61 @@ impl OnePasswordBuilder {
     ///
     /// The last three are transient ([`Error::is_retriable`]) and say nothing
     /// about the token.
+    pub async fn read(self) -> Result<OnePasswordReader> {
+        self.connect_inner().await.map(|client| OnePasswordReader {
+            client: Arc::new(Mutex::new(client)),
+        })
+    }
+
+    /// Connect to 1Password and return a read-write client.
     ///
-    /// # Examples
+    /// The returned [`OnePasswordWriter`] derefs to [`OnePasswordReader`],
+    /// so all read methods are available on it.
     ///
-    /// ```no_run
-    /// use corteq_onepassword::OnePassword;
+    /// # Errors
     ///
-    /// #[tokio::main]
-    /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    ///     let client = OnePassword::from_env()?
-    ///         .connect()
-    ///         .await?;
-    ///     Ok(())
-    /// }
-    /// ```
-    pub async fn connect(self) -> Result<OnePassword> {
+    /// Same as [`read()`](Self::read).
+    pub async fn write(self) -> Result<OnePasswordWriter> {
+        self.connect_inner().await.map(|client| OnePasswordWriter {
+            reader: OnePasswordReader {
+                client: Arc::new(Mutex::new(client)),
+            },
+        })
+    }
+
+    /// Connect to 1Password synchronously and return a read-only client.
+    ///
+    /// # Feature Flag
+    ///
+    /// Requires the `blocking` feature.
+    #[cfg(feature = "blocking")]
+    pub fn read_blocking(self) -> Result<OnePasswordReader> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| Error::SdkError {
+                message: format!("failed to create runtime: {e}"),
+            })?
+            .block_on(self.read())
+    }
+
+    /// Connect to 1Password synchronously and return a read-write client.
+    ///
+    /// # Feature Flag
+    ///
+    /// Requires the `blocking` feature.
+    #[cfg(feature = "blocking")]
+    pub fn write_blocking(self) -> Result<OnePasswordWriter> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| Error::SdkError {
+                message: format!("failed to create runtime: {e}"),
+            })?
+            .block_on(self.write())
+    }
+
+    async fn connect_inner(self) -> Result<SdkClient> {
         let integration_name = self
             .integration_name
             .unwrap_or_else(|| "corteq-onepassword".to_string());
@@ -227,8 +266,6 @@ impl OnePasswordBuilder {
             "connecting to 1Password"
         );
 
-        // Loading the library reads from disk and signing in goes over the
-        // network: keep both off the async executor.
         let token = self.token;
         let client = run_blocking(move || {
             let library = load_library()?;
@@ -239,111 +276,51 @@ impl OnePasswordBuilder {
         #[cfg(feature = "tracing")]
         tracing::info!("connected to 1Password");
 
-        Ok(OnePassword {
-            client: Arc::new(Mutex::new(client)),
-        })
-    }
-
-    /// Connect to 1Password synchronously (blocking).
-    ///
-    /// This is equivalent to `connect()` but blocks the current thread
-    /// instead of returning a future.
-    ///
-    /// # Feature Flag
-    ///
-    /// This method requires the `blocking` feature to be enabled.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use corteq_onepassword::OnePassword;
-    ///
-    /// fn main() -> Result<(), Box<dyn std::error::Error>> {
-    ///     let client = OnePassword::from_env()?
-    ///         .connect_blocking()?;
-    ///     Ok(())
-    /// }
-    /// ```
-    #[cfg(feature = "blocking")]
-    pub fn connect_blocking(self) -> Result<OnePassword> {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| Error::SdkError {
-                message: format!("failed to create runtime: {e}"),
-            })?
-            .block_on(self.connect())
+        Ok(client)
     }
 }
 
-/// 1Password client for retrieving secrets.
+/// Entry point for connecting to 1Password.
 ///
-/// The client is thread-safe and can be shared across tasks via `Arc<OnePassword>`.
-/// It does NOT implement `Clone` to prevent accidental session duplication.
-///
-/// # Thread Safety
-///
-/// `OnePassword` is `Send + Sync`, allowing it to be used in async contexts
-/// and shared between threads.
+/// `OnePassword` is a namespace for connection setup. Use [`from_env()`](Self::from_env)
+/// or [`from_token()`](Self::from_token) to get a builder, then call
+/// [`.read()`](OnePasswordBuilder::read) or [`.write()`](OnePasswordBuilder::write).
 ///
 /// # Examples
 ///
 /// ```no_run
-/// use std::sync::Arc;
-/// use corteq_onepassword::OnePassword;
+/// use corteq_onepassword::{OnePassword, ExposeSecret};
 ///
 /// #[tokio::main]
 /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
-///     // Create and share the client
-///     let client = Arc::new(OnePassword::from_env()?.connect().await?);
+///     // Read-only client (most services)
+///     let reader = OnePassword::from_env()?
+///         .integration("my-app", "1.0.0")
+///         .read()
+///         .await?;
+///     let secret = reader.secret("op://vault/item/field").await?;
 ///
-///     // Use in multiple tasks
-///     let client1 = Arc::clone(&client);
-///     let client2 = Arc::clone(&client);
-///
-///     let (secret1, secret2) = tokio::join!(
-///         client1.secret("op://vault/item/field1"),
-///         client2.secret("op://vault/item/field2"),
-///     );
-///
+///     // Read-write client (provisioning / rotation services)
+///     let writer = OnePassword::from_env()?
+///         .integration("my-app", "1.0.0")
+///         .write()
+///         .await?;
+///     // Reads work via Deref
+///     let secret = writer.secret("op://vault/item/field").await?;
 ///     Ok(())
 /// }
 /// ```
-pub struct OnePassword {
-    /// The underlying SDK client, protected by a mutex for thread safety.
-    client: Arc<Mutex<SdkClient>>,
-}
-
-// Explicitly implement Send + Sync
-// SAFETY: Access to SdkClient is synchronized via Mutex
-unsafe impl Send for OnePassword {}
-unsafe impl Sync for OnePassword {}
+pub struct OnePassword;
 
 impl OnePassword {
     /// Create a builder using the `OP_SERVICE_ACCOUNT_TOKEN` environment variable.
     ///
-    /// This is the recommended way to create a client in production, as it
-    /// avoids hardcoding tokens in source code.
+    /// This is the recommended way to create a client in production.
     ///
     /// # Errors
     ///
     /// Returns [`Error::MissingAuthToken`] if the environment variable is not set
     /// or is empty.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use corteq_onepassword::OnePassword;
-    ///
-    /// // Set OP_SERVICE_ACCOUNT_TOKEN in your environment
-    /// #[tokio::main]
-    /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    ///     let client = OnePassword::from_env()?
-    ///         .connect()
-    ///         .await?;
-    ///     Ok(())
-    /// }
-    /// ```
     #[must_use = "builder must be used to connect"]
     pub fn from_env() -> Result<OnePasswordBuilder> {
         let token =
@@ -353,16 +330,12 @@ impl OnePassword {
             return Err(Error::MissingAuthToken);
         }
 
-        // Validate token format before accepting
         validate_token(&token)?;
 
         Ok(OnePasswordBuilder::new(token))
     }
 
     /// Create a builder with an explicit service account token.
-    ///
-    /// Use this method for testing or when the token is provided through
-    /// a mechanism other than environment variables.
     ///
     /// # Security Note
     ///
@@ -372,32 +345,40 @@ impl OnePassword {
     /// # Errors
     ///
     /// Returns [`Error::InvalidToken`] if the token format is invalid.
-    /// Valid tokens start with "ops_" and contain a base64-encoded JSON payload.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use corteq_onepassword::OnePassword;
-    ///
-    /// #[tokio::main]
-    /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    ///     let token = std::env::var("CUSTOM_TOKEN_VAR")?;
-    ///     let client = OnePassword::from_token(&token)?
-    ///         .connect()
-    ///         .await?;
-    ///     Ok(())
-    /// }
-    /// ```
     #[must_use = "builder must be used to connect"]
     pub fn from_token(token: impl Into<String>) -> Result<OnePasswordBuilder> {
         let token = token.into();
 
-        // Validate token format before accepting
         validate_token(&token)?;
 
         Ok(OnePasswordBuilder::new(token))
     }
+}
 
+/// Read-only 1Password client.
+///
+/// Provides access to secrets without the ability to create or update items.
+/// Created via [`OnePasswordBuilder::read()`].
+///
+/// Cloning is cheap (Arc refcount) and reuses the same SDK session, so
+/// there is no need to wrap the reader in `Arc` to share it across tasks.
+pub struct OnePasswordReader {
+    client: Arc<Mutex<SdkClient>>,
+}
+
+impl Clone for OnePasswordReader {
+    fn clone(&self) -> Self {
+        Self {
+            client: Arc::clone(&self.client),
+        }
+    }
+}
+
+// SAFETY: Access to SdkClient is synchronized via Mutex
+unsafe impl Send for OnePasswordReader {}
+unsafe impl Sync for OnePasswordReader {}
+
+impl OnePasswordReader {
     /// Resolve a single secret by reference.
     ///
     /// # Arguments
@@ -408,50 +389,15 @@ impl OnePassword {
     /// # Returns
     ///
     /// The secret value wrapped in [`SecretString`] for secure memory handling.
-    /// Use [`.expose_secret()`](ExposeSecret::expose_secret) to access the value.
     ///
     /// The SDK call runs on a blocking thread, so awaiting this does not stall
-    /// the async executor. If the returned future is dropped early, the call
-    /// in flight still runs to completion and its result is discarded.
-    ///
-    /// # Errors
-    ///
-    /// - [`Error::InvalidReference`] - The reference format is invalid
-    /// - [`Error::SecretNotFound`] - The secret doesn't exist, or is in a
-    ///   vault the service account cannot see
-    /// - [`Error::AccessDenied`] - No permission to access the vault
-    /// - [`Error::AuthenticationFailed`] - 1Password no longer accepts the
-    ///   token (revoked, deleted or expired)
-    /// - [`Error::NetworkError`] - 1Password could not be reached
-    /// - [`Error::ServiceUnavailable`] - 1Password answered with a server error
-    /// - [`Error::RateLimited`] - 1Password throttled the request
-    ///
-    /// Use [`Error::is_auth_error`] and [`Error::is_retriable`] to tell a
-    /// dead token from a temporary failure.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use corteq_onepassword::{OnePassword, ExposeSecret};
-    ///
-    /// #[tokio::main]
-    /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    ///     let client = OnePassword::from_env()?.connect().await?;
-    ///
-    ///     let api_key = client.secret("op://prod/stripe/api-key").await?;
-    ///     println!("API key length: {}", api_key.expose_secret().len());
-    ///     Ok(())
-    /// }
-    /// ```
+    /// the async executor.
     pub async fn secret(&self, reference: &str) -> Result<SecretString> {
-        // Validate reference format first
         SecretReference::parse(reference)?;
 
         #[cfg(feature = "tracing")]
         tracing::debug!(reference = %reference, "resolving secret");
 
-        // Wait for the client here, so that queued calls do not each occupy
-        // a blocking thread, then hand it to the blocking thread.
         let client = Arc::clone(&self.client).lock_owned().await;
         let owned_reference = reference.to_owned();
         let result = run_blocking(move || client.resolve_secret(&owned_reference)).await;
@@ -467,45 +413,8 @@ impl OnePassword {
     /// Resolve multiple secrets in a batch.
     ///
     /// Secrets are returned in the same order as the input references.
-    /// The operation fails atomically - if any reference fails, none are returned.
-    ///
-    /// # Arguments
-    ///
-    /// * `references` - Slice of secret references to resolve
-    ///
-    /// # Returns
-    ///
-    /// A vector of [`SecretString`] values in the same order as input.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if any reference is invalid or cannot be resolved,
-    /// with the same variants as [`secret()`](Self::secret).
-    /// The error will indicate which reference failed.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use corteq_onepassword::{OnePassword, ExposeSecret};
-    ///
-    /// #[tokio::main]
-    /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    ///     let client = OnePassword::from_env()?.connect().await?;
-    ///
-    ///     let secrets = client.secrets(&[
-    ///         "op://prod/database/host",
-    ///         "op://prod/database/username",
-    ///         "op://prod/database/password",
-    ///     ]).await?;
-    ///
-    ///     let host = secrets[0].expose_secret();
-    ///     let user = secrets[1].expose_secret();
-    ///     let pass = secrets[2].expose_secret();
-    ///     Ok(())
-    /// }
-    /// ```
+    /// The operation fails atomically — if any reference fails, none are returned.
     pub async fn secrets(&self, references: &[&str]) -> Result<Vec<SecretString>> {
-        // Validate all references first
         for reference in references {
             SecretReference::parse(reference)?;
         }
@@ -528,43 +437,7 @@ impl OnePassword {
 
     /// Resolve secrets with user-defined names.
     ///
-    /// This method allows you to assign memorable names to secrets,
-    /// making your code more readable and decoupling it from specific
-    /// vault/item/field paths.
-    ///
-    /// # Arguments
-    ///
-    /// * `mappings` - Slice of (name, reference) tuples
-    ///
-    /// # Returns
-    ///
-    /// A [`SecretMap`] that can be accessed by name.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if any reference is invalid or cannot be resolved.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use corteq_onepassword::{OnePassword, ExposeSecret};
-    ///
-    /// #[tokio::main]
-    /// async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    ///     let client = OnePassword::from_env()?.connect().await?;
-    ///
-    ///     let secrets = client.secrets_named(&[
-    ///         ("db_host", "op://prod/database/host"),
-    ///         ("db_user", "op://prod/database/username"),
-    ///         ("db_pass", "op://prod/database/password"),
-    ///     ]).await?;
-    ///
-    ///     let host = secrets.get("db_host").expect("db_host not found").expose_secret();
-    ///     let user = secrets.get("db_user").expect("db_user not found").expose_secret();
-    ///     let pass = secrets.get("db_pass").expect("db_pass not found").expose_secret();
-    ///     Ok(())
-    /// }
-    /// ```
+    /// Returns a [`SecretMap`] that can be accessed by name.
     pub async fn secrets_named(&self, mappings: &[(&str, &str)]) -> Result<SecretMap> {
         let references: Vec<&str> = mappings.iter().map(|(_, r)| *r).collect();
         let names: Vec<&str> = mappings.iter().map(|(n, _)| *n).collect();
@@ -575,9 +448,138 @@ impl OnePassword {
     }
 }
 
-impl std::fmt::Debug for OnePassword {
+impl std::fmt::Debug for OnePasswordReader {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OnePassword")
+        f.debug_struct("OnePasswordReader")
+            .field("connected", &true)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Read-write 1Password client.
+///
+/// Provides all read operations (via [`Deref`](std::ops::Deref) to
+/// [`OnePasswordReader`]) plus the ability to create and update items.
+///
+/// Created via [`OnePasswordBuilder::write()`].
+///
+/// Cloning is cheap (Arc refcount) and reuses the same SDK session.
+/// Use [`as_reader()`](Self::as_reader) to hand out read-only access
+/// to components that should not be able to write.
+pub struct OnePasswordWriter {
+    reader: OnePasswordReader,
+}
+
+impl Clone for OnePasswordWriter {
+    fn clone(&self) -> Self {
+        Self {
+            reader: self.reader.clone(),
+        }
+    }
+}
+
+// Send + Sync inherited from OnePasswordReader via composition
+unsafe impl Send for OnePasswordWriter {}
+unsafe impl Sync for OnePasswordWriter {}
+
+impl std::ops::Deref for OnePasswordWriter {
+    type Target = OnePasswordReader;
+    fn deref(&self) -> &OnePasswordReader {
+        &self.reader
+    }
+}
+
+impl OnePasswordWriter {
+    /// Return a read-only handle to the same SDK session.
+    ///
+    /// The returned [`OnePasswordReader`] shares the underlying connection,
+    /// so no new sign-in happens. Use this to pass read-only access to
+    /// components that should not be able to create or update items.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use corteq_onepassword::OnePassword;
+    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
+    /// let writer = OnePassword::from_env()?.write().await?;
+    ///
+    /// // Hand read-only access to another component
+    /// let reader = writer.as_reader();
+    /// // reader.secret(...) works, but reader.create_item(...) won't compile
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn as_reader(&self) -> OnePasswordReader {
+        self.reader.clone()
+    }
+
+    /// Create a new item in a 1Password vault.
+    ///
+    /// # Arguments
+    ///
+    /// * `builder` - A [`CreateItemBuilder`] with the item configuration
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidItemConfig`] - The builder configuration is invalid
+    /// - [`Error::AccessDenied`] - No permission to write to the vault
+    /// - [`Error::AuthenticationFailed`] - Token rejected
+    /// - [`Error::NetworkError`] / [`Error::ServiceUnavailable`] / [`Error::RateLimited`] - Transient failures
+    pub async fn create_item(&self, builder: CreateItemBuilder) -> Result<ItemCreateResult> {
+        let params = builder.into_params()?;
+
+        #[cfg(feature = "tracing")]
+        tracing::debug!(vault_id = %params.vault_id, title = %params.title, "creating item");
+
+        let client = Arc::clone(&self.reader.client).lock_owned().await;
+        let response = run_blocking(move || client.create_item(params)).await?;
+
+        #[cfg(feature = "tracing")]
+        tracing::info!(item_id = %response.id, "item created");
+
+        Ok(ItemCreateResult {
+            id: response.id,
+            vault_id: response.vault_id,
+            title: response.title,
+        })
+    }
+
+    /// Update an existing item in a 1Password vault.
+    ///
+    /// # Arguments
+    ///
+    /// * `builder` - An [`UpdateItemBuilder`] with the update configuration
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::InvalidItemConfig`] - The builder configuration is invalid
+    /// - [`Error::ItemNotFound`] - The item does not exist
+    /// - [`Error::AccessDenied`] - No permission to write to the vault
+    /// - [`Error::AuthenticationFailed`] - Token rejected
+    /// - [`Error::NetworkError`] / [`Error::ServiceUnavailable`] / [`Error::RateLimited`] - Transient failures
+    pub async fn update_item(&self, builder: UpdateItemBuilder) -> Result<ItemUpdateResult> {
+        let params = builder.into_params()?;
+
+        #[cfg(feature = "tracing")]
+        tracing::debug!(vault_id = %params.vault_id, item_id = %params.item_id, "updating item");
+
+        let client = Arc::clone(&self.reader.client).lock_owned().await;
+        let response = run_blocking(move || client.update_item(params)).await?;
+
+        #[cfg(feature = "tracing")]
+        tracing::info!(item_id = %response.id, "item updated");
+
+        Ok(ItemUpdateResult {
+            id: response.id,
+            vault_id: response.vault_id,
+            title: response.title,
+        })
+    }
+}
+
+impl std::fmt::Debug for OnePasswordWriter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OnePasswordWriter")
             .field("connected", &true)
             .finish_non_exhaustive()
     }
@@ -586,12 +588,19 @@ impl std::fmt::Debug for OnePassword {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::item::ItemCategory;
     use serial_test::serial;
 
     #[test]
-    fn test_onepassword_is_send_sync() {
+    fn test_reader_is_send_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
-        assert_send_sync::<OnePassword>();
+        assert_send_sync::<OnePasswordReader>();
+    }
+
+    #[test]
+    fn test_writer_is_send_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<OnePasswordWriter>();
     }
 
     #[test]
@@ -603,12 +612,23 @@ mod tests {
     /// The futures must stay `Send`, or they cannot be spawned on a
     /// multi-threaded runtime. Checked at compile time; never called.
     #[allow(dead_code)]
-    fn futures_are_send(client: &OnePassword, builder: OnePasswordBuilder) {
+    fn futures_are_send(
+        reader: &OnePasswordReader,
+        writer: &OnePasswordWriter,
+        builder: OnePasswordBuilder,
+    ) {
         fn assert_send<T: Send>(_: T) {}
-        assert_send(client.secret("op://vault/item/field"));
-        assert_send(client.secrets(&[]));
-        assert_send(client.secrets_named(&[]));
-        assert_send(builder.connect());
+        assert_send(reader.secret("op://vault/item/field"));
+        assert_send(reader.secrets(&[]));
+        assert_send(reader.secrets_named(&[]));
+        assert_send(writer.secret("op://vault/item/field"));
+        assert_send(writer.create_item(CreateItemBuilder::new(
+            "v",
+            "t",
+            ItemCategory::Password,
+        )));
+        assert_send(writer.update_item(UpdateItemBuilder::new("v", "i")));
+        assert_send(builder.read());
     }
 
     // ==========================================================================
@@ -701,15 +721,19 @@ mod tests {
     // SDK failures through the public API (real library, no credentials needed)
     // ==========================================================================
 
-    /// A client whose session the SDK does not know, so that calls fail
+    /// A reader whose session the SDK does not know, so that calls fail
     /// inside the SDK without reaching the network.
-    ///
-    /// Tests using it are serialized with the tests that point
-    /// ONEPASSWORD_LIB_PATH elsewhere.
-    fn client_with_unknown_session() -> OnePassword {
+    fn reader_with_unknown_session() -> OnePasswordReader {
         let library = load_library().expect("should load library");
-        OnePassword {
+        OnePasswordReader {
             client: Arc::new(Mutex::new(SdkClient::unknown_session(library))),
+        }
+    }
+
+    /// A writer whose session the SDK does not know.
+    fn writer_with_unknown_session() -> OnePasswordWriter {
+        OnePasswordWriter {
+            reader: reader_with_unknown_session(),
         }
     }
 
@@ -724,10 +748,10 @@ mod tests {
 
     #[tokio::test]
     #[serial]
-    async fn test_connect_reports_unusable_token_as_invalid_token() {
+    async fn test_read_reports_unusable_token_as_invalid_token() {
         let result = OnePassword::from_token(token_the_sdk_cannot_use())
             .expect("the format check accepts this token")
-            .connect()
+            .read()
             .await;
 
         let error = result.expect_err("the SDK cannot use this token");
@@ -739,13 +763,43 @@ mod tests {
         assert!(!error.is_retriable());
     }
 
+    #[tokio::test]
+    #[serial]
+    async fn test_write_reports_unusable_token_as_invalid_token() {
+        let result = OnePassword::from_token(token_the_sdk_cannot_use())
+            .expect("the format check accepts this token")
+            .write()
+            .await;
+
+        let error = result.expect_err("the SDK cannot use this token");
+        assert!(
+            matches!(error, Error::InvalidToken),
+            "expected InvalidToken, got {error:?}"
+        );
+    }
+
     #[cfg(feature = "blocking")]
     #[test]
     #[serial]
-    fn test_connect_blocking_reports_unusable_token_as_invalid_token() {
+    fn test_read_blocking_reports_unusable_token_as_invalid_token() {
         let result = OnePassword::from_token(token_the_sdk_cannot_use())
             .expect("the format check accepts this token")
-            .connect_blocking();
+            .read_blocking();
+
+        assert!(
+            matches!(result, Err(Error::InvalidToken)),
+            "expected InvalidToken, got {:?}",
+            result.err()
+        );
+    }
+
+    #[cfg(feature = "blocking")]
+    #[test]
+    #[serial]
+    fn test_write_blocking_reports_unusable_token_as_invalid_token() {
+        let result = OnePassword::from_token(token_the_sdk_cannot_use())
+            .expect("the format check accepts this token")
+            .write_blocking();
 
         assert!(
             matches!(result, Err(Error::InvalidToken)),
@@ -757,9 +811,9 @@ mod tests {
     #[tokio::test]
     #[serial]
     async fn test_secret_reports_sdk_failure_as_typed_error() {
-        let client = client_with_unknown_session();
+        let reader = reader_with_unknown_session();
 
-        let error = client
+        let error = reader
             .secret("op://vault/item/field")
             .await
             .expect_err("the SDK does not know this session");
@@ -775,23 +829,37 @@ mod tests {
     #[tokio::test]
     #[serial]
     async fn test_secrets_reports_sdk_failure_and_releases_the_client() {
-        let client = client_with_unknown_session();
+        let reader = reader_with_unknown_session();
 
-        let first = client.secrets(&["op://vault/item/a", "op://vault/item/b"]);
+        let first = reader.secrets(&["op://vault/item/a", "op://vault/item/b"]);
         assert!(matches!(first.await, Err(Error::SdkError { .. })));
 
         // The client lock travels to the blocking thread with the call. A
         // second call only completes if the first one gave it back.
-        let second = client.secrets_named(&[("a", "op://vault/item/a")]);
+        let second = reader.secrets_named(&[("a", "op://vault/item/a")]);
         assert!(matches!(second.await, Err(Error::SdkError { .. })));
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_writer_reads_via_deref() {
+        let writer = writer_with_unknown_session();
+
+        // Writer should be able to call reader methods via Deref
+        let error = writer
+            .secret("op://vault/item/field")
+            .await
+            .expect_err("the SDK does not know this session");
+
+        assert!(matches!(error, Error::SdkError { .. }));
     }
 
     #[test]
     #[serial]
     fn test_secret_works_without_a_tokio_runtime() {
-        let client = client_with_unknown_session();
+        let reader = reader_with_unknown_session();
 
-        let result = block_on_without_runtime(client.secret("op://vault/item/field"));
+        let result = block_on_without_runtime(reader.secret("op://vault/item/field"));
 
         assert!(matches!(result, Err(Error::SdkError { .. })));
     }
@@ -904,5 +972,86 @@ mod tests {
         // Verify chaining works
         assert!(builder.integration_name.is_some());
         assert!(builder.integration_version.is_some());
+    }
+
+    // ==========================================================================
+    // Clone and as_reader() tests
+    // ==========================================================================
+
+    #[test]
+    fn test_reader_is_clone() {
+        fn assert_clone<T: Clone>() {}
+        assert_clone::<OnePasswordReader>();
+    }
+
+    #[test]
+    fn test_writer_is_clone() {
+        fn assert_clone<T: Clone>() {}
+        assert_clone::<OnePasswordWriter>();
+    }
+
+    #[test]
+    fn test_cloned_reader_is_send_sync() {
+        fn assert_send_sync<T: Send + Sync + Clone>() {}
+        assert_send_sync::<OnePasswordReader>();
+    }
+
+    #[test]
+    fn test_cloned_writer_is_send_sync() {
+        fn assert_send_sync<T: Send + Sync + Clone>() {}
+        assert_send_sync::<OnePasswordWriter>();
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_reader_clone_shares_session() {
+        let reader = reader_with_unknown_session();
+        let clone = reader.clone();
+
+        // Both should produce the same kind of error (same session)
+        let err1 = reader
+            .secret("op://vault/item/field")
+            .await
+            .expect_err("unknown session");
+        let err2 = clone
+            .secret("op://vault/item/field")
+            .await
+            .expect_err("unknown session");
+
+        assert!(matches!(err1, Error::SdkError { .. }));
+        assert!(matches!(err2, Error::SdkError { .. }));
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_writer_clone_shares_session() {
+        let writer = writer_with_unknown_session();
+        let clone = writer.clone();
+
+        let err1 = writer
+            .secret("op://vault/item/field")
+            .await
+            .expect_err("unknown session");
+        let err2 = clone
+            .secret("op://vault/item/field")
+            .await
+            .expect_err("unknown session");
+
+        assert!(matches!(err1, Error::SdkError { .. }));
+        assert!(matches!(err2, Error::SdkError { .. }));
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_writer_as_reader_returns_working_reader() {
+        let writer = writer_with_unknown_session();
+        let reader = writer.as_reader();
+
+        let err = reader
+            .secret("op://vault/item/field")
+            .await
+            .expect_err("unknown session");
+
+        assert!(matches!(err, Error::SdkError { .. }));
     }
 }

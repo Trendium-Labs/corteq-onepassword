@@ -107,13 +107,13 @@ async fn test_resolve_single_secret() {
         }
     };
 
-    let client = OnePassword::from_env()
+    let reader = OnePassword::from_env()
         .expect("token should be set")
-        .connect()
+        .read()
         .await
         .expect("connect should succeed");
 
-    let result = client.secret(&secret_ref).await;
+    let result = reader.secret(&secret_ref).await;
     assert!(
         result.is_ok(),
         "Failed to resolve secret: {:?}",
@@ -146,7 +146,7 @@ async fn test_resolve_invalid_reference() {
 
     let client = OnePassword::from_env()
         .expect("token should be set")
-        .connect()
+        .read()
         .await
         .expect("connect should succeed");
 
@@ -165,7 +165,7 @@ async fn test_resolve_nonexistent_secret() {
 
     let client = OnePassword::from_env()
         .expect("token should be set")
-        .connect()
+        .read()
         .await
         .expect("connect should succeed");
 
@@ -194,7 +194,7 @@ async fn test_resolve_batch_secrets() {
 
     let client = OnePassword::from_env()
         .expect("token should be set")
-        .connect()
+        .read()
         .await
         .expect("connect should succeed");
 
@@ -229,7 +229,7 @@ async fn test_resolve_named_secrets() {
 
     let client = OnePassword::from_env()
         .expect("token should be set")
-        .connect()
+        .read()
         .await
         .expect("connect should succeed");
 
@@ -275,7 +275,7 @@ async fn test_concurrent_secret_resolution() {
     let client = std::sync::Arc::new(
         OnePassword::from_env()
             .expect("token should be set")
-            .connect()
+            .read()
             .await
             .expect("connect should succeed"),
     );

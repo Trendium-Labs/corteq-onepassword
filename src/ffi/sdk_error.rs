@@ -70,6 +70,14 @@ const NOT_FOUND_MARKERS: &[&str] = &[
 /// The SDK could not parse the reference.
 const UNPARSABLE_REFERENCE_MARKERS: &[&str] = &["secret reference could not be parsed"];
 
+/// The item could not be found during an update.
+const ITEM_NOT_FOUND_MARKERS: &[&str] = &[
+    "item not found",
+    "no item matched",
+    "item does not exist",
+    "could not find item",
+];
+
 /// What the crate asked the SDK to do when the failure was reported.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Operation<'a> {
@@ -79,6 +87,18 @@ pub(crate) enum Operation<'a> {
     Resolve {
         /// The reference being resolved.
         reference: &'a str,
+    },
+    /// Creating a new item in a vault.
+    CreateItem {
+        /// The vault the item was being created in.
+        vault_id: &'a str,
+    },
+    /// Updating an existing item.
+    UpdateItem {
+        /// The vault the item is in.
+        vault_id: &'a str,
+        /// The item being updated.
+        item_id: &'a str,
     },
 }
 
@@ -214,6 +234,16 @@ impl SdkFailure {
             }
         }
 
+        // Outcomes specific to item operations.
+        if let Operation::UpdateItem { vault_id, item_id } = operation {
+            if mentions(ITEM_NOT_FOUND_MARKERS) || mentions(NOT_FOUND_MARKERS) {
+                return Error::ItemNotFound {
+                    vault_id: vault_id.to_string(),
+                    item_id: item_id.to_string(),
+                };
+            }
+        }
+
         // Transient conditions, checked before anything credential-related:
         // the SDK files an unreachable or failing server under `Auth` as well.
         if name == NAME_RATE_LIMIT || mentions(RATE_LIMIT_MARKERS) {
@@ -237,6 +267,11 @@ impl SdkFailure {
                 Operation::Resolve { reference } => Error::AccessDenied {
                     vault: vault_of(reference),
                 },
+                Operation::CreateItem { vault_id } | Operation::UpdateItem { vault_id, .. } => {
+                    Error::AccessDenied {
+                        vault: vault_id.to_string(),
+                    }
+                }
             };
         }
 
@@ -623,6 +658,128 @@ mod tests {
             .into_error(Operation::Connect);
         assert!(matches!(error, Error::SdkError { .. }));
     }
+
+    // ==========================================================================
+    // Classification: item operations
+    // ==========================================================================
+
+    const CREATE_ITEM: Operation<'static> = Operation::CreateItem {
+        vault_id: "vault-123",
+    };
+    const UPDATE_ITEM: Operation<'static> = Operation::UpdateItem {
+        vault_id: "vault-123",
+        item_id: "item-456",
+    };
+
+    #[test]
+    fn test_item_not_found_during_update() {
+        for message in [
+            "error updating item: item not found",
+            "error updating item: no item matched the query",
+            "error updating item: item does not exist",
+            "error updating item: could not find item",
+        ] {
+            let error = typed("ItemOperation", message).into_error(UPDATE_ITEM);
+            assert!(
+                matches!(&error, Error::ItemNotFound { vault_id, item_id }
+                    if vault_id == "vault-123" && item_id == "item-456"),
+                "{message} classified as {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_item_not_found_uses_not_found_markers_too() {
+        // NOT_FOUND_MARKERS (from secret resolution) should also trigger ItemNotFound
+        // during UpdateItem
+        let message = "error updating item: no item matched the secret reference query";
+        let error = typed("ItemOperation", message).into_error(UPDATE_ITEM);
+        assert!(
+            matches!(&error, Error::ItemNotFound { .. }),
+            "{message} classified as {error:?}"
+        );
+    }
+
+    #[test]
+    fn test_item_not_found_does_not_trigger_during_create() {
+        // CreateItem should not produce ItemNotFound — it's creating, not looking up
+        let message = "error: item not found";
+        let error = typed("ItemOperation", message).into_error(CREATE_ITEM);
+        assert!(
+            !matches!(error, Error::ItemNotFound { .. }),
+            "CreateItem should not produce ItemNotFound"
+        );
+    }
+
+    #[test]
+    fn test_permission_denied_during_create_item() {
+        let error = typed(
+            "ItemOperation",
+            "error creating item: you don't have the right permissions to access this resource",
+        )
+        .into_error(CREATE_ITEM);
+        assert!(
+            matches!(&error, Error::AccessDenied { vault } if vault == "vault-123"),
+            "classified as {error:?}"
+        );
+        assert!(error.is_auth_error());
+    }
+
+    #[test]
+    fn test_permission_denied_during_update_item() {
+        let error = typed(
+            "ItemOperation",
+            "error updating item: you don't have the right permissions to access this resource",
+        )
+        .into_error(UPDATE_ITEM);
+        assert!(
+            matches!(&error, Error::AccessDenied { vault } if vault == "vault-123"),
+            "classified as {error:?}"
+        );
+        assert!(error.is_auth_error());
+    }
+
+    #[test]
+    fn test_transient_errors_during_item_operations() {
+        for op in [CREATE_ITEM, UPDATE_ITEM] {
+            let error = typed("Auth", AUTH_UNREACHABLE).into_error(op);
+            assert!(
+                matches!(error, Error::NetworkError { .. }),
+                "classified as {error:?}"
+            );
+            assert!(error.is_retriable());
+
+            let error = typed("Auth", AUTH_500).into_error(op);
+            assert!(
+                matches!(error, Error::ServiceUnavailable { .. }),
+                "classified as {error:?}"
+            );
+            assert!(error.is_retriable());
+
+            let error = typed("Auth", AUTH_429).into_error(op);
+            assert!(
+                matches!(error, Error::RateLimited { .. }),
+                "classified as {error:?}"
+            );
+            assert!(error.is_retriable());
+        }
+    }
+
+    #[test]
+    fn test_auth_errors_during_item_operations() {
+        for op in [CREATE_ITEM, UPDATE_ITEM] {
+            let error = typed("Auth", AUTH_401).into_error(op);
+            assert!(
+                matches!(error, Error::AuthenticationFailed { .. }),
+                "classified as {error:?}"
+            );
+            assert!(error.is_auth_error());
+        }
+    }
+
+    // ==========================================================================
+    // Classification: everything else
+    // ==========================================================================
 
     #[test]
     fn test_ffi_failure_is_an_sdk_error() {

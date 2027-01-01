@@ -125,6 +125,82 @@ impl SdkClient {
         Ok(result)
     }
 
+    /// Create a new item in a vault.
+    ///
+    /// # Arguments
+    ///
+    /// * `params` - The item creation parameters
+    ///
+    /// # Returns
+    ///
+    /// An `ItemResponse` with the created item's ID, vault ID and title.
+    ///
+    /// # Blocking
+    ///
+    /// Blocks the calling thread like [`resolve_secret`](Self::resolve_secret).
+    pub fn create_item(&self, params: ItemCreateParams) -> Result<ItemResponse> {
+        let vault_id = params.vault_id.clone();
+        let invocation = SdkInvocation::new(self.client_id, methods::ITEM_CREATE, params);
+        let request_json = invocation.to_json()?;
+
+        let mut response_json = self
+            .library
+            .invoke_sync(&request_json)
+            .map_err(|failure| {
+                failure.into_error(Operation::CreateItem {
+                    vault_id: &vault_id,
+                })
+            })?;
+
+        let parse_result: std::result::Result<ItemResponse, _> =
+            serde_json::from_str(&response_json);
+
+        response_json.zeroize();
+
+        parse_result.map_err(|e| Error::SdkError {
+            message: format!("failed to parse item create response: {e}"),
+        })
+    }
+
+    /// Update an existing item in a vault.
+    ///
+    /// # Arguments
+    ///
+    /// * `params` - The item update parameters
+    ///
+    /// # Returns
+    ///
+    /// An `ItemResponse` with the updated item's ID, vault ID and title.
+    ///
+    /// # Blocking
+    ///
+    /// Blocks the calling thread like [`resolve_secret`](Self::resolve_secret).
+    pub fn update_item(&self, params: ItemPutParams) -> Result<ItemResponse> {
+        let vault_id = params.vault_id.clone();
+        let item_id = params.item_id.clone();
+        let invocation = SdkInvocation::new(self.client_id, methods::ITEM_PUT, params);
+        let request_json = invocation.to_json()?;
+
+        let mut response_json = self
+            .library
+            .invoke_sync(&request_json)
+            .map_err(|failure| {
+                failure.into_error(Operation::UpdateItem {
+                    vault_id: &vault_id,
+                    item_id: &item_id,
+                })
+            })?;
+
+        let parse_result: std::result::Result<ItemResponse, _> =
+            serde_json::from_str(&response_json);
+
+        response_json.zeroize();
+
+        parse_result.map_err(|e| Error::SdkError {
+            message: format!("failed to parse item update response: {e}"),
+        })
+    }
+
     /// Resolve multiple secrets in a batch.
     ///
     /// # Arguments

@@ -4,7 +4,7 @@
 //! This module defines the request and response types for serialization.
 
 use secrecy::{ExposeSecret, SecretString};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 // ============================================================================
 // SDK Invocation Request Types
@@ -104,6 +104,81 @@ pub(crate) struct ResolveSecretParams {
     pub secret_reference: String,
 }
 
+/// Parameters for creating a new item in a vault.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ItemCreateParams {
+    pub vault_id: String,
+    pub title: String,
+    pub category: String,
+    pub fields: Vec<ItemFieldParam>,
+}
+
+impl std::fmt::Debug for ItemCreateParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ItemCreateParams")
+            .field("vault_id", &self.vault_id)
+            .field("title", &self.title)
+            .field("category", &self.category)
+            .field("fields", &self.fields)
+            .finish()
+    }
+}
+
+/// Parameters for updating an existing item.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ItemPutParams {
+    pub vault_id: String,
+    pub item_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub fields: Vec<ItemFieldParam>,
+}
+
+impl std::fmt::Debug for ItemPutParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ItemPutParams")
+            .field("vault_id", &self.vault_id)
+            .field("item_id", &self.item_id)
+            .field("title", &self.title)
+            .field("fields", &self.fields)
+            .finish()
+    }
+}
+
+/// A field in an item create/update request.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ItemFieldParam {
+    pub label: String,
+    #[serde(serialize_with = "serialize_secret")]
+    pub value: SecretString,
+    pub field_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section_id: Option<String>,
+}
+
+impl std::fmt::Debug for ItemFieldParam {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ItemFieldParam")
+            .field("label", &self.label)
+            .field("value", &"[REDACTED]")
+            .field("field_type", &self.field_type)
+            .field("section_id", &self.section_id)
+            .finish()
+    }
+}
+
+/// Response from item create or update operations.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ItemResponse {
+    pub id: String,
+    pub vault_id: String,
+    pub title: String,
+}
+
 // ============================================================================
 // SDK method names
 // ============================================================================
@@ -112,6 +187,10 @@ pub(crate) struct ResolveSecretParams {
 pub(crate) mod methods {
     /// Resolve a single secret reference.
     pub const SECRETS_RESOLVE: &str = "SecretsResolve";
+    /// Create a new item in a vault.
+    pub const ITEM_CREATE: &str = "ItemCreate";
+    /// Update an existing item in a vault.
+    pub const ITEM_PUT: &str = "ItemPut";
 }
 
 #[cfg(test)]
@@ -211,5 +290,122 @@ mod tests {
         // Other fields should still be visible
         assert!(debug_output.contains("Rust"));
         assert!(debug_output.contains("test-app"));
+    }
+
+    #[test]
+    fn test_item_create_params_serialization() {
+        let params = ItemCreateParams {
+            vault_id: "vault-123".to_string(),
+            title: "My Item".to_string(),
+            category: "LOGIN".to_string(),
+            fields: vec![ItemFieldParam {
+                label: "password".to_string(),
+                value: SecretString::from("s3cret".to_string()),
+                field_type: "CONCEALED".to_string(),
+                section_id: None,
+            }],
+        };
+
+        let json = serde_json::to_string(&params).unwrap();
+        assert!(json.contains("\"vaultId\":\"vault-123\""));
+        assert!(json.contains("\"title\":\"My Item\""));
+        assert!(json.contains("\"category\":\"LOGIN\""));
+        assert!(json.contains("\"label\":\"password\""));
+        assert!(json.contains("\"value\":\"s3cret\""));
+        assert!(json.contains("\"fieldType\":\"CONCEALED\""));
+        assert!(!json.contains("sectionId"));
+    }
+
+    #[test]
+    fn test_item_put_params_serialization() {
+        let params = ItemPutParams {
+            vault_id: "vault-123".to_string(),
+            item_id: "item-456".to_string(),
+            title: Some("Updated Title".to_string()),
+            fields: vec![],
+        };
+
+        let json = serde_json::to_string(&params).unwrap();
+        assert!(json.contains("\"vaultId\":\"vault-123\""));
+        assert!(json.contains("\"itemId\":\"item-456\""));
+        assert!(json.contains("\"title\":\"Updated Title\""));
+    }
+
+    #[test]
+    fn test_item_put_params_omits_null_title() {
+        let params = ItemPutParams {
+            vault_id: "vault-123".to_string(),
+            item_id: "item-456".to_string(),
+            title: None,
+            fields: vec![],
+        };
+
+        let json = serde_json::to_string(&params).unwrap();
+        assert!(!json.contains("\"title\""));
+    }
+
+    #[test]
+    fn test_item_field_param_with_section() {
+        let params = ItemFieldParam {
+            label: "username".to_string(),
+            value: SecretString::from("admin".to_string()),
+            field_type: "TEXT".to_string(),
+            section_id: Some("login-details".to_string()),
+        };
+
+        let json = serde_json::to_string(&params).unwrap();
+        assert!(json.contains("\"sectionId\":\"login-details\""));
+    }
+
+    #[test]
+    fn test_item_field_param_debug_redacts_value() {
+        let param = ItemFieldParam {
+            label: "password".to_string(),
+            value: SecretString::from("super-secret-password".to_string()),
+            field_type: "CONCEALED".to_string(),
+            section_id: None,
+        };
+
+        let debug = format!("{param:?}");
+        assert!(!debug.contains("super-secret-password"));
+        assert!(debug.contains("[REDACTED]"));
+        assert!(debug.contains("password"));
+    }
+
+    #[test]
+    fn test_item_response_deserialization() {
+        let json = r#"{"id":"item-789","vaultId":"vault-123","title":"My Item"}"#;
+        let response: ItemResponse = serde_json::from_str(json).unwrap();
+        assert_eq!(response.id, "item-789");
+        assert_eq!(response.vault_id, "vault-123");
+        assert_eq!(response.title, "My Item");
+    }
+
+    #[test]
+    fn test_item_create_invocation_structure() {
+        let params = ItemCreateParams {
+            vault_id: "vault-123".to_string(),
+            title: "Test".to_string(),
+            category: "PASSWORD".to_string(),
+            fields: vec![],
+        };
+        let invocation = SdkInvocation::new(42, methods::ITEM_CREATE, params);
+        let json = invocation.to_json().unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["invocation"]["parameters"]["name"], "ItemCreate");
+    }
+
+    #[test]
+    fn test_item_put_invocation_structure() {
+        let params = ItemPutParams {
+            vault_id: "vault-123".to_string(),
+            item_id: "item-456".to_string(),
+            title: None,
+            fields: vec![],
+        };
+        let invocation = SdkInvocation::new(42, methods::ITEM_PUT, params);
+        let json = invocation.to_json().unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["invocation"]["parameters"]["name"], "ItemPut");
     }
 }
