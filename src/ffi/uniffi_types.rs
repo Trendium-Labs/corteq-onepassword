@@ -6,6 +6,7 @@
 #![allow(dead_code)]
 
 use std::mem::MaybeUninit;
+use zeroize::Zeroize;
 
 /// A buffer of bytes owned by Rust code.
 ///
@@ -53,6 +54,28 @@ impl RustBuffer {
             // SAFETY: Caller guarantees the buffer is valid, and we've verified len <= capacity
             unsafe { std::slice::from_raw_parts(self.data, self.len as usize) }
         }
+    }
+
+    /// Overwrite the whole allocation with zeros, spare capacity included.
+    ///
+    /// # Safety
+    ///
+    /// `data` must be null or valid for writes of `capacity` bytes, with no
+    /// other references to those bytes.
+    pub unsafe fn wipe(&mut self) {
+        if self.data.is_null() || self.capacity <= 0 {
+            return;
+        }
+
+        // SAFETY: Caller guarantees the allocation is writable. The bytes past
+        // `len` may be uninitialized, hence `MaybeUninit`.
+        let allocation = unsafe {
+            std::slice::from_raw_parts_mut(
+                self.data.cast::<MaybeUninit<u8>>(),
+                self.capacity as usize,
+            )
+        };
+        allocation.zeroize();
     }
 }
 
@@ -260,6 +283,27 @@ mod tests {
         // SAFETY: len > capacity should return empty slice
         let slice = unsafe { buf.as_slice() };
         assert!(slice.is_empty());
+    }
+
+    #[test]
+    fn test_rustbuffer_wipe_clears_whole_capacity() {
+        let mut data = *b"secret and spare";
+        let mut buf = RustBuffer {
+            capacity: data.len() as i32,
+            len: 6,
+            data: data.as_mut_ptr(),
+        };
+        // SAFETY: data is valid for writes of capacity bytes
+        unsafe { buf.wipe() };
+        assert_eq!(data, [0u8; 16]);
+    }
+
+    #[test]
+    fn test_rustbuffer_wipe_ignores_null() {
+        let mut buf = RustBuffer::empty();
+        // SAFETY: A null buffer is allowed
+        unsafe { buf.wipe() };
+        assert!(buf.data.is_null());
     }
 
     #[test]
