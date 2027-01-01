@@ -2,6 +2,7 @@
 
 use crate::error::{Error, Result};
 use crate::ffi::protocol::{ItemCreateParams, ItemFieldParam, ItemPutParams};
+use crate::secret::into_secret;
 use secrecy::SecretString;
 use serde::Serialize;
 
@@ -131,7 +132,7 @@ impl CreateItemBuilder {
     ) -> Self {
         self.fields.push(ItemField {
             label: label.into(),
-            value: SecretString::from(value.into()),
+            value: into_secret(value),
             field_type,
             section: None,
         });
@@ -148,7 +149,7 @@ impl CreateItemBuilder {
     ) -> Self {
         self.fields.push(ItemField {
             label: label.into(),
-            value: SecretString::from(value.into()),
+            value: into_secret(value),
             field_type,
             section: Some(section.into()),
         });
@@ -242,7 +243,7 @@ impl UpdateItemBuilder {
     ) -> Self {
         self.fields.push(ItemField {
             label: label.into(),
-            value: SecretString::from(value.into()),
+            value: into_secret(value),
             field_type,
             section: None,
         });
@@ -259,7 +260,7 @@ impl UpdateItemBuilder {
     ) -> Self {
         self.fields.push(ItemField {
             label: label.into(),
-            value: SecretString::from(value.into()),
+            value: into_secret(value),
             field_type,
             section: Some(section.into()),
         });

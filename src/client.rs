@@ -7,7 +7,7 @@
 use crate::error::{Error, Result};
 use crate::ffi::{load_library, SdkClient};
 use crate::item::{CreateItemBuilder, ItemCreateResult, ItemUpdateResult, UpdateItemBuilder};
-use crate::secret::{SecretMap, SecretReference};
+use crate::secret::{into_secret, SecretMap, SecretReference};
 use base64::Engine;
 use secrecy::SecretString;
 use std::sync::Arc;
@@ -147,7 +147,7 @@ impl OnePasswordBuilder {
     /// Create a new builder with the given token.
     fn new(token: impl Into<String>) -> Self {
         Self {
-            token: SecretString::from(token.into()),
+            token: into_secret(token),
             integration_name: None,
             integration_version: None,
         }
