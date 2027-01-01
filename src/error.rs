@@ -57,7 +57,7 @@ pub enum Error {
     /// The provided token has an invalid format.
     ///
     /// Returned before connecting when the token does not look like a service
-    /// account token, and by `connect()` when the SDK cannot parse it.
+    /// account token, and by `read()` or `write()` when the SDK cannot parse it.
     #[error("invalid authentication token format")]
     InvalidToken,
 

@@ -84,7 +84,7 @@ cargo clippy --all-features
 
 | Feature    | Description                                        |
 | ---------- | -------------------------------------------------- |
-| `blocking` | Enables `connect_blocking()` for synchronous usage |
+| `blocking`     | Enables `read_blocking()` and `write_blocking()`  |
 | `download-sdk` | Downloads the native library from PyPI at build time |
 | `tracing`  | Enables tracing spans for observability            |
 

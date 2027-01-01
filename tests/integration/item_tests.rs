@@ -26,7 +26,11 @@ async fn test_write_connects_successfully() {
         .write()
         .await;
 
-    assert!(result.is_ok(), "Failed to connect writer: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Failed to connect writer: {:?}",
+        result.err()
+    );
 }
 
 #[tokio::test]
@@ -41,12 +45,13 @@ async fn test_create_password_item() {
         .await
         .expect("connect should succeed");
 
-    let result = writer
-        .create_item(
-            CreateItemBuilder::new(&vault_id, "Test Password Item", ItemCategory::Password)
-                .field("password", "test-secret-value", FieldType::Concealed),
-        )
-        .await;
+    let result =
+        writer
+            .create_item(
+                CreateItemBuilder::new(&vault_id, "Test Password Item", ItemCategory::Password)
+                    .field("password", "test-secret-value", FieldType::Concealed),
+            )
+            .await;
 
     assert!(result.is_ok(), "Failed to create item: {:?}", result.err());
     let item = result.unwrap();
@@ -74,7 +79,11 @@ async fn test_create_login_item_with_multiple_fields() {
         )
         .await;
 
-    assert!(result.is_ok(), "Failed to create login item: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Failed to create login item: {:?}",
+        result.err()
+    );
 }
 
 #[tokio::test]
@@ -90,13 +99,26 @@ async fn test_create_item_with_sections() {
 
     let result = writer
         .create_item(
-            CreateItemBuilder::new(&vault_id, "Test Sectioned Item", ItemCategory::ApiCredential)
-                .field("api-key", "key-123", FieldType::Concealed)
-                .field_in_section("endpoint", "https://api.example.com", FieldType::Url, "config"),
+            CreateItemBuilder::new(
+                &vault_id,
+                "Test Sectioned Item",
+                ItemCategory::ApiCredential,
+            )
+            .field("api-key", "key-123", FieldType::Concealed)
+            .field_in_section(
+                "endpoint",
+                "https://api.example.com",
+                FieldType::Url,
+                "config",
+            ),
         )
         .await;
 
-    assert!(result.is_ok(), "Failed to create sectioned item: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "Failed to create sectioned item: {:?}",
+        result.err()
+    );
 }
 
 #[tokio::test]
@@ -113,8 +135,11 @@ async fn test_create_then_update_title() {
     // Create
     let created = writer
         .create_item(
-            CreateItemBuilder::new(&vault_id, "Before Update", ItemCategory::Password)
-                .field("password", "original", FieldType::Concealed),
+            CreateItemBuilder::new(&vault_id, "Before Update", ItemCategory::Password).field(
+                "password",
+                "original",
+                FieldType::Concealed,
+            ),
         )
         .await
         .expect("create should succeed");
@@ -128,7 +153,11 @@ async fn test_create_then_update_title() {
         )
         .await;
 
-    assert!(updated.is_ok(), "Failed to update item: {:?}", updated.err());
+    assert!(
+        updated.is_ok(),
+        "Failed to update item: {:?}",
+        updated.err()
+    );
     let updated = updated.unwrap();
     assert_eq!(updated.id, created.id);
     assert_eq!(updated.title, "After Update");
@@ -146,23 +175,29 @@ async fn test_create_then_update_field() {
         .expect("connect should succeed");
 
     // Create
-    let created = writer
-        .create_item(
-            CreateItemBuilder::new(&vault_id, "Field Update Test", ItemCategory::Password)
-                .field("password", "old-password", FieldType::Concealed),
-        )
-        .await
-        .expect("create should succeed");
+    let created =
+        writer
+            .create_item(
+                CreateItemBuilder::new(&vault_id, "Field Update Test", ItemCategory::Password)
+                    .field("password", "old-password", FieldType::Concealed),
+            )
+            .await
+            .expect("create should succeed");
 
     // Update field
     let updated = writer
-        .update_item(
-            UpdateItemBuilder::new(&vault_id, &created.id)
-                .set_field("password", "new-password", FieldType::Concealed),
-        )
+        .update_item(UpdateItemBuilder::new(&vault_id, &created.id).set_field(
+            "password",
+            "new-password",
+            FieldType::Concealed,
+        ))
         .await;
 
-    assert!(updated.is_ok(), "Failed to update field: {:?}", updated.err());
+    assert!(
+        updated.is_ok(),
+        "Failed to update field: {:?}",
+        updated.err()
+    );
 }
 
 #[tokio::test]
@@ -190,8 +225,11 @@ async fn test_create_in_nonexistent_vault_fails() {
 
 #[test]
 fn test_create_builder_rejects_empty_vault_id() {
-    let builder = CreateItemBuilder::new("", "Title", ItemCategory::Password)
-        .field("password", "value", FieldType::Concealed);
+    let builder = CreateItemBuilder::new("", "Title", ItemCategory::Password).field(
+        "password",
+        "value",
+        FieldType::Concealed,
+    );
 
     // into_params is pub(crate), so we test via the public error type
     // The writer.create_item() path validates this, but we can't call it here
@@ -204,8 +242,8 @@ fn test_writer_deref_gives_reader_access() {
     // Compile-time check: writer should have reader's methods via Deref
     fn _accepts_writer(w: &corteq_onepassword::OnePasswordWriter) {
         // These calls should compile via Deref to OnePasswordReader
-        let _ = w.secret("op://vault/item/field");
-        let _ = w.secrets(&[]);
-        let _ = w.secrets_named(&[]);
+        drop(w.secret("op://vault/item/field"));
+        drop(w.secrets(&[]));
+        drop(w.secrets_named(&[]));
     }
 }

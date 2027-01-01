@@ -308,16 +308,16 @@ pub async fn fetch_database_secrets(
     config: &SecretsConfig,
 ) -> Result<DatabaseSecrets, SecretsError> {
     // Initialize 1Password client from OP_SERVICE_ACCOUNT_TOKEN
-    let client = OnePassword::from_env()
+    let reader = OnePassword::from_env()
         .map_err(|e| SecretsError::ClientInit(e.to_string()))?
         // Meta data for audit logs on 1Password side
         .integration("my-app", env!("CARGO_PKG_VERSION"))
-        .connect()
+        .read()
         .await
         .map_err(|e| SecretsError::Connection(e.to_string()))?;
 
     // Fetch all secrets in a single batch request
-    let secrets = client
+    let secrets = reader
         .secrets_named(&[
             ("host", config.host.as_str()),
             ("port", config.port.as_str()),
@@ -542,16 +542,16 @@ Fetch all secrets in one request to minimize API calls:
 
 ```rust
 // GOOD: Single batch request
-let secrets = client.secrets_named(&[
+let secrets = reader.secrets_named(&[
     ("host", "op://..."),
     ("port", "op://..."),
     ("password", "op://..."),
 ]).await?;
 
 // BAD: Multiple individual requests
-let host = client.secret("op://...").await?;
-let port = client.secret("op://...").await?;
-let password = client.secret("op://...").await?;
+let host = reader.secret("op://...").await?;
+let port = reader.secret("op://...").await?;
+let password = reader.secret("op://...").await?;
 ```
 
 ## Troubleshooting
