@@ -13,7 +13,7 @@ This guide helps contributors get started with developing corteq-onepassword.
 ### Clone the Repository
 
 ```bash
-git clone https://github.com/trendium-labs/corteq-onepassword.git
+git clone https://github.com/brianveltman/corteq-onepassword.git
 cd corteq-onepassword
 ```
 
