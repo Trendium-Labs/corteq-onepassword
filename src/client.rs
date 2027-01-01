@@ -622,11 +622,7 @@ mod tests {
         assert_send(reader.secrets(&[]));
         assert_send(reader.secrets_named(&[]));
         assert_send(writer.secret("op://vault/item/field"));
-        assert_send(writer.create_item(CreateItemBuilder::new(
-            "v",
-            "t",
-            ItemCategory::Password,
-        )));
+        assert_send(writer.create_item(CreateItemBuilder::new("v", "t", ItemCategory::Password)));
         assert_send(writer.update_item(UpdateItemBuilder::new("v", "i")));
         assert_send(builder.read());
     }

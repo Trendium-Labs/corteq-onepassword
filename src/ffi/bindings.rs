@@ -143,14 +143,11 @@ impl SdkClient {
         let invocation = SdkInvocation::new(self.client_id, methods::ITEM_CREATE, params);
         let request_json = invocation.to_json()?;
 
-        let mut response_json = self
-            .library
-            .invoke_sync(&request_json)
-            .map_err(|failure| {
-                failure.into_error(Operation::CreateItem {
-                    vault_id: &vault_id,
-                })
-            })?;
+        let mut response_json = self.library.invoke_sync(&request_json).map_err(|failure| {
+            failure.into_error(Operation::CreateItem {
+                vault_id: &vault_id,
+            })
+        })?;
 
         let parse_result: std::result::Result<ItemResponse, _> =
             serde_json::from_str(&response_json);
@@ -181,15 +178,12 @@ impl SdkClient {
         let invocation = SdkInvocation::new(self.client_id, methods::ITEM_PUT, params);
         let request_json = invocation.to_json()?;
 
-        let mut response_json = self
-            .library
-            .invoke_sync(&request_json)
-            .map_err(|failure| {
-                failure.into_error(Operation::UpdateItem {
-                    vault_id: &vault_id,
-                    item_id: &item_id,
-                })
-            })?;
+        let mut response_json = self.library.invoke_sync(&request_json).map_err(|failure| {
+            failure.into_error(Operation::UpdateItem {
+                vault_id: &vault_id,
+                item_id: &item_id,
+            })
+        })?;
 
         let parse_result: std::result::Result<ItemResponse, _> =
             serde_json::from_str(&response_json);

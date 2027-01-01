@@ -18,14 +18,14 @@ use corteq_onepassword::{OnePassword, ExposeSecret};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Create client from OP_SERVICE_ACCOUNT_TOKEN environment variable
-    let client = OnePassword::from_env()?
+    // Create a read-only client from OP_SERVICE_ACCOUNT_TOKEN environment variable
+    let reader = OnePassword::from_env()?
         .integration("my-app", "1.0.0") // Name of your app for audit purposes on 1password side
-        .connect()
+        .read()
         .await?;
 
     // Resolve a secret
-    let api_key = client.secret("op://vault/item/api-key").await?;
+    let api_key = reader.secret("op://vault/item/api-key").await?;
 
     // Use the secret (expose only when needed)
     println!("API key length: {}", api_key.expose_secret().len());
@@ -102,7 +102,7 @@ export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
 ```
 
 ```rust
-let client = OnePassword::from_env()?.connect().await?;
+let reader = OnePassword::from_env()?.read().await?;
 ```
 
 or use `dotenvy`
@@ -114,7 +114,7 @@ or use `dotenvy`
 ### Explicit Token (Not recommended for production use!)
 
 ```rust
-let client = OnePassword::from_token("ops_...").connect().await?;
+let reader = OnePassword::from_token("ops_...")?.read().await?;
 ```
 
 ## Secret References
@@ -131,13 +131,13 @@ See https://developer.1password.com/docs/cli/secret-reference-syntax/
 ### Single Secret
 
 ```rust
-let api_key = client.secret("op://prod/stripe/api-key").await?;
+let api_key = reader.secret("op://prod/stripe/api-key").await?;
 ```
 
 ### Batch Resolution
 
 ```rust
-let secrets = client.secrets(&[
+let secrets = reader.secrets(&[
     "op://prod/db/host",
     "op://prod/db/user",
     "op://prod/db/pass",
@@ -151,13 +151,31 @@ let pass = secrets[2].expose_secret();
 ### Named Resolution
 
 ```rust
-let secrets = client.secrets_named(&[
+let secrets = reader.secrets_named(&[
     ("host", "op://prod/db/host"),
     ("user", "op://prod/db/user"),
     ("pass", "op://prod/db/pass"),
 ]).await?;
 
 let host = secrets.get("host").unwrap().expose_secret();
+```
+
+## Writing Items
+
+`read()` returns a read-only client. Use `write()` to get a client that can also create
+and update items:
+
+```rust
+use corteq_onepassword::{CreateItemBuilder, FieldType, ItemCategory};
+
+let writer = OnePassword::from_env()?.write().await?;
+
+let item = writer
+    .create_item(
+        CreateItemBuilder::new("vault-id", "API key", ItemCategory::ApiCredential)
+            .field("credential", "s3cret", FieldType::Concealed),
+    )
+    .await?;
 ```
 
 ## Sharing the Client
@@ -167,21 +185,21 @@ The client is thread-safe and can be shared via `Arc`:
 ```rust
 use std::sync::Arc;
 
-let client = Arc::new(OnePassword::from_env()?.connect().await?);
+let reader = Arc::new(OnePassword::from_env()?.read().await?);
 
-let client1 = Arc::clone(&client);
-let client2 = Arc::clone(&client);
+let reader1 = Arc::clone(&reader);
+let reader2 = Arc::clone(&reader);
 
 tokio::join!(
-    async move { client1.secret("op://vault/item/field1").await },
-    async move { client2.secret("op://vault/item/field2").await },
+    async move { reader1.secret("op://vault/item/field1").await },
+    async move { reader2.secret("op://vault/item/field2").await },
 );
 ```
 
 ## Feature Flags
 
 - `download-sdk` - Download the native library from PyPI at build time
-- `blocking` - Enable synchronous API via `connect_blocking()`
+- `blocking` - Enable synchronous API via `read_blocking()` and `write_blocking()`
 - `tracing` - Enable tracing spans for observability
 
 ```toml
@@ -261,7 +279,7 @@ All errors are typed and implement `std::error::Error`:
 ```rust
 use corteq_onepassword::Error;
 
-match client.secret("op://vault/item/field").await {
+match reader.secret("op://vault/item/field").await {
     Ok(secret) => { /* use secret */ },
     Err(Error::SecretNotFound { reference }) => {
         eprintln!("Secret not found: {}", reference);
@@ -292,7 +310,7 @@ unreachable 1Password need opposite reactions, and they never share a variant:
 | 1Password throttled the request (HTTP 429)            | `RateLimited`          |        no         |       yes        |
 
 ```rust
-match client.secret("op://vault/item/field").await {
+match reader.secret("op://vault/item/field").await {
     Ok(secret) => { /* use secret */ },
     // The token will not start working again: rotate it, do not retry.
     Err(e) if e.is_auth_error() => alert_and_stop(e),
@@ -302,7 +320,7 @@ match client.secret("op://vault/item/field").await {
 }
 ```
 
-The same classification applies to `connect()`.
+The same classification applies to `read()` and `write()`.
 
 A vault the service account cannot see looks like a vault that does not exist,
 so a missing vault permission can surface as `SecretNotFound` instead of
@@ -311,7 +329,7 @@ so a missing vault permission can surface as `SecretNotFound` instead of
 ## Async Behavior
 
 The 1Password SDK does its network I/O synchronously and waits up to 30 seconds
-for an answer. `connect()`, `secret()`, `secrets()` and `secrets_named()` run
+for an answer. `read()`, `write()`, `secret()`, `secrets()` and `secrets_named()` run
 those calls on a blocking thread (Tokio's blocking pool), so awaiting them
 never stalls your async executor, including a single-threaded one.
 

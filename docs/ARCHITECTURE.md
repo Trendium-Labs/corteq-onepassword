@@ -130,7 +130,7 @@ sequenceDiagram
     App->>Builder: from_env() / from_token()
     Builder->>Builder: Validate token format
     App->>Builder: .integration(name, version)
-    App->>Builder: .connect()
+    App->>Builder: .read() or .write()
     Note over Builder,Bindings: from here on a blocking thread (spawn_blocking)
     Builder->>Loader: load_library()
     Loader->>Loader: Find bundled library
@@ -143,7 +143,7 @@ sequenceDiagram
     Loader-->>Bindings: client_id
     Bindings-->>Builder: SdkClient
     Builder->>Client: Wrap in Arc<Mutex<>>
-    Builder-->>App: OnePassword
+    Builder-->>App: OnePasswordReader or OnePasswordWriter
 ```
 
 ## FFI Layer Architecture
@@ -415,7 +415,8 @@ Separates configuration from connection, allowing validation before network call
 
 ### 2. Async-First with Blocking Option
 
-Primary API is async (`connect()`), with optional `connect_blocking()` for sync contexts.
+Primary API is async (`read()`, `write()`), with optional `read_blocking()` and
+`write_blocking()` for sync contexts.
 The SDK itself is synchronous, so the async methods run it on a blocking thread
 instead of the executor.
 

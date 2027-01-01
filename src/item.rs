@@ -109,7 +109,11 @@ impl CreateItemBuilder {
     /// * `vault_id` - The UUID of the vault to create the item in
     /// * `title` - The item's title
     /// * `category` - The type of item to create
-    pub fn new(vault_id: impl Into<String>, title: impl Into<String>, category: ItemCategory) -> Self {
+    pub fn new(
+        vault_id: impl Into<String>,
+        title: impl Into<String>,
+        category: ItemCategory,
+    ) -> Self {
         Self {
             vault_id: vault_id.into(),
             title: title.into(),
@@ -119,7 +123,12 @@ impl CreateItemBuilder {
     }
 
     /// Add a field to the item.
-    pub fn field(mut self, label: impl Into<String>, value: impl Into<String>, field_type: FieldType) -> Self {
+    pub fn field(
+        mut self,
+        label: impl Into<String>,
+        value: impl Into<String>,
+        field_type: FieldType,
+    ) -> Self {
         self.fields.push(ItemField {
             label: label.into(),
             value: SecretString::from(value.into()),
@@ -225,7 +234,12 @@ impl UpdateItemBuilder {
     }
 
     /// Set a field value (creates or overwrites).
-    pub fn set_field(mut self, label: impl Into<String>, value: impl Into<String>, field_type: FieldType) -> Self {
+    pub fn set_field(
+        mut self,
+        label: impl Into<String>,
+        value: impl Into<String>,
+        field_type: FieldType,
+    ) -> Self {
         self.fields.push(ItemField {
             label: label.into(),
             value: SecretString::from(value.into()),
@@ -323,8 +337,11 @@ mod tests {
 
     #[test]
     fn test_create_builder_basic() {
-        let builder = CreateItemBuilder::new("vault-1", "Test Item", ItemCategory::Password)
-            .field("password", "s3cret", FieldType::Concealed);
+        let builder = CreateItemBuilder::new("vault-1", "Test Item", ItemCategory::Password).field(
+            "password",
+            "s3cret",
+            FieldType::Concealed,
+        );
 
         let params = builder.into_params().unwrap();
         assert_eq!(params.vault_id, "vault-1");
@@ -351,8 +368,11 @@ mod tests {
 
     #[test]
     fn test_create_builder_rejects_empty_vault_id() {
-        let builder = CreateItemBuilder::new("", "Title", ItemCategory::Password)
-            .field("password", "value", FieldType::Concealed);
+        let builder = CreateItemBuilder::new("", "Title", ItemCategory::Password).field(
+            "password",
+            "value",
+            FieldType::Concealed,
+        );
         let err = builder.into_params().unwrap_err();
         assert!(matches!(err, Error::InvalidItemConfig { .. }));
         assert!(err.to_string().contains("vault_id"));
@@ -360,8 +380,11 @@ mod tests {
 
     #[test]
     fn test_create_builder_rejects_empty_title() {
-        let builder = CreateItemBuilder::new("vault-1", "", ItemCategory::Password)
-            .field("password", "value", FieldType::Concealed);
+        let builder = CreateItemBuilder::new("vault-1", "", ItemCategory::Password).field(
+            "password",
+            "value",
+            FieldType::Concealed,
+        );
         let err = builder.into_params().unwrap_err();
         assert!(matches!(err, Error::InvalidItemConfig { .. }));
         assert!(err.to_string().contains("title"));
@@ -390,8 +413,11 @@ mod tests {
 
     #[test]
     fn test_update_builder_no_title() {
-        let builder = UpdateItemBuilder::new("vault-1", "item-1")
-            .set_field("password", "new-pass", FieldType::Concealed);
+        let builder = UpdateItemBuilder::new("vault-1", "item-1").set_field(
+            "password",
+            "new-pass",
+            FieldType::Concealed,
+        );
 
         let params = builder.into_params().unwrap();
         assert!(params.title.is_none());
@@ -399,8 +425,12 @@ mod tests {
 
     #[test]
     fn test_update_builder_with_section() {
-        let builder = UpdateItemBuilder::new("vault-1", "item-1")
-            .set_field_in_section("api-key", "key-value", FieldType::Concealed, "api-section");
+        let builder = UpdateItemBuilder::new("vault-1", "item-1").set_field_in_section(
+            "api-key",
+            "key-value",
+            FieldType::Concealed,
+            "api-section",
+        );
 
         let params = builder.into_params().unwrap();
         assert_eq!(params.fields[0].section_id.as_deref(), Some("api-section"));
@@ -438,26 +468,46 @@ mod tests {
 
     #[test]
     fn test_item_category_serialization() {
-        assert_eq!(serde_json::to_string(&ItemCategory::Login).unwrap(), "\"LOGIN\"");
-        assert_eq!(serde_json::to_string(&ItemCategory::Password).unwrap(), "\"PASSWORD\"");
-        assert_eq!(serde_json::to_string(&ItemCategory::SecureNote).unwrap(), "\"SECURE_NOTE\"");
-        assert_eq!(serde_json::to_string(&ItemCategory::ApiCredential).unwrap(), "\"API_CREDENTIAL\"");
-        assert_eq!(serde_json::to_string(&ItemCategory::Database).unwrap(), "\"DATABASE\"");
+        assert_eq!(
+            serde_json::to_string(&ItemCategory::Login).unwrap(),
+            "\"LOGIN\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ItemCategory::Password).unwrap(),
+            "\"PASSWORD\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ItemCategory::SecureNote).unwrap(),
+            "\"SECURE_NOTE\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ItemCategory::ApiCredential).unwrap(),
+            "\"API_CREDENTIAL\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ItemCategory::Database).unwrap(),
+            "\"DATABASE\""
+        );
     }
 
     #[test]
     fn test_field_type_serialization() {
-        assert_eq!(serde_json::to_string(&FieldType::Concealed).unwrap(), "\"CONCEALED\"");
+        assert_eq!(
+            serde_json::to_string(&FieldType::Concealed).unwrap(),
+            "\"CONCEALED\""
+        );
         assert_eq!(serde_json::to_string(&FieldType::Text).unwrap(), "\"TEXT\"");
         assert_eq!(serde_json::to_string(&FieldType::Url).unwrap(), "\"URL\"");
-        assert_eq!(serde_json::to_string(&FieldType::Email).unwrap(), "\"EMAIL\"");
+        assert_eq!(
+            serde_json::to_string(&FieldType::Email).unwrap(),
+            "\"EMAIL\""
+        );
         assert_eq!(serde_json::to_string(&FieldType::Otp).unwrap(), "\"OTP\"");
     }
 
     #[test]
     fn test_update_builder_allows_empty_fields() {
-        let builder = UpdateItemBuilder::new("vault-1", "item-1")
-            .title("New Title");
+        let builder = UpdateItemBuilder::new("vault-1", "item-1").title("New Title");
         let params = builder.into_params().unwrap();
         assert!(params.fields.is_empty());
     }
