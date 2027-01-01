@@ -193,8 +193,12 @@ flowchart TD
     CheckEnv -->|No| DetectPlatform[Detect OS + Arch]
     DetectPlatform --> BuildPath[Build bundled path:<br/>src/libs/platform/libop_uniffi_core.*]
     BuildPath --> CheckBundled{Bundled lib<br/>exists?}
-    CheckBundled -->|Yes| LoadBundled[Load from bundled path]
-    CheckBundled -->|No| Error2[Error: Library not found]
+    CheckBundled -->|Yes| LoadBundled[Load the library]
+    CheckBundled -->|No| CheckOutDir{Downloaded by<br/>download-sdk?}
+    CheckOutDir -->|Yes| LoadBundled
+    CheckOutDir -->|No| CheckSystem{System path opt-in<br/>and lib there?}
+    CheckSystem -->|Yes| LoadBundled
+    CheckSystem -->|No| Error2[Error: Library not found]
 
     LoadCustom --> ResolveSymbols
     LoadBundled --> ResolveSymbols

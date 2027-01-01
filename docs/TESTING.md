@@ -246,12 +246,11 @@ Integration tests are skipped when no token is available. This is expected behav
 
 ### "Library not found" errors
 
-The native 1Password SDK library is downloaded during build. If you see library errors:
+The crate loads the native 1Password SDK library at runtime. In a checkout, fetch the
+bundled copy:
 
 ```bash
-# Clean and rebuild
-cargo clean
-cargo build
+git lfs pull
 ```
 
 Or set a custom library path:
