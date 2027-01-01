@@ -63,14 +63,11 @@ impl SdkClient {
             architecture: std::env::consts::ARCH.to_string(),
         };
 
-        let mut config_json = serde_json::to_string(&params)?;
+        // Holds the service account token, so it is wiped on drop
+        let config_json = to_zeroizing_json(&params)?;
 
         // init_client returns a String, but the SDK uses it as a number in invocations
         let result = library.init_client(&config_json);
-
-        // Zeroize the JSON string containing the service account token
-        // to prevent exposure in memory dumps
-        config_json.zeroize();
 
         let client_id_str = result.map_err(|failure| failure.into_error(Operation::Connect))?;
         let client_id = client_id_str.parse::<u64>().map_err(|e| Error::SdkError {

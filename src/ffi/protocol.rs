@@ -5,6 +5,48 @@
 
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, Zeroizing};
+
+// ============================================================================
+// Serialization of requests that carry secrets
+// ============================================================================
+
+/// Counts the bytes written to it and keeps none of them.
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Serialize to JSON that is wiped from memory when dropped.
+///
+/// `serde_json::to_string` grows its buffer as it writes, and every
+/// reallocation frees a partial copy of the plaintext that nothing can wipe
+/// afterwards. This measures the output first and allocates it once.
+pub(crate) fn to_zeroizing_json<T: Serialize>(
+    value: &T,
+) -> Result<Zeroizing<String>, serde_json::Error> {
+    let mut length = ByteCounter(0);
+    serde_json::to_writer(&mut length, value)?;
+
+    let mut buffer = Zeroizing::new(Vec::with_capacity(length.0));
+    serde_json::to_writer(&mut *buffer, value)?;
+
+    String::from_utf8(std::mem::take(&mut *buffer))
+        .map(Zeroizing::new)
+        .map_err(|e| {
+            // Unreachable: serde_json only writes UTF-8
+            e.into_bytes().zeroize();
+            serde::ser::Error::custom("serialized JSON is not UTF-8")
+        })
+}
 
 // ============================================================================
 // SDK Invocation Request Types
@@ -33,8 +75,10 @@ impl<P: Serialize> SdkInvocation<P> {
     }
 
     /// Serialize the invocation to a JSON string.
-    pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(self)
+    ///
+    /// The parameters may hold secrets, so the string is wiped on drop.
+    pub fn to_json(&self) -> Result<Zeroizing<String>, serde_json::Error> {
+        to_zeroizing_json(self)
     }
 }
 
@@ -233,6 +277,28 @@ mod tests {
             inv["parameters"]["parameters"]["secret_reference"],
             "op://test/test/test"
         );
+    }
+
+    #[test]
+    fn test_zeroizing_json_is_allocated_once() {
+        // Long enough to force several reallocations of a growing buffer,
+        // with characters that JSON escapes to more than one byte
+        let params = ItemPutParams {
+            vault_id: "vault-123".to_string(),
+            item_id: "item-456".to_string(),
+            title: None,
+            fields: vec![ItemFieldParam {
+                label: "private key".to_string(),
+                value: SecretString::from("line\n\"quoted\"\\\u{1}é".repeat(500)),
+                field_type: "CONCEALED".to_string(),
+                section_id: None,
+            }],
+        };
+
+        let json = to_zeroizing_json(&params).unwrap();
+
+        assert_eq!(json.as_str(), serde_json::to_string(&params).unwrap());
+        assert_eq!(json.capacity(), json.len(), "the buffer must not regrow");
     }
 
     #[test]
