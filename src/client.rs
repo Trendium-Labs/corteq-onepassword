@@ -360,9 +360,18 @@ impl OnePassword {
 /// Provides access to secrets without the ability to create or update items.
 /// Created via [`OnePasswordBuilder::read()`].
 ///
-/// Thread-safe and can be shared across tasks via `Arc<OnePasswordReader>`.
+/// Cloning is cheap (Arc refcount) and reuses the same SDK session, so
+/// there is no need to wrap the reader in `Arc` to share it across tasks.
 pub struct OnePasswordReader {
     client: Arc<Mutex<SdkClient>>,
+}
+
+impl Clone for OnePasswordReader {
+    fn clone(&self) -> Self {
+        Self {
+            client: Arc::clone(&self.client),
+        }
+    }
 }
 
 // SAFETY: Access to SdkClient is synchronized via Mutex
@@ -453,8 +462,20 @@ impl std::fmt::Debug for OnePasswordReader {
 /// [`OnePasswordReader`]) plus the ability to create and update items.
 ///
 /// Created via [`OnePasswordBuilder::write()`].
+///
+/// Cloning is cheap (Arc refcount) and reuses the same SDK session.
+/// Use [`as_reader()`](Self::as_reader) to hand out read-only access
+/// to components that should not be able to write.
 pub struct OnePasswordWriter {
     reader: OnePasswordReader,
+}
+
+impl Clone for OnePasswordWriter {
+    fn clone(&self) -> Self {
+        Self {
+            reader: self.reader.clone(),
+        }
+    }
 }
 
 // Send + Sync inherited from OnePasswordReader via composition
@@ -469,6 +490,29 @@ impl std::ops::Deref for OnePasswordWriter {
 }
 
 impl OnePasswordWriter {
+    /// Return a read-only handle to the same SDK session.
+    ///
+    /// The returned [`OnePasswordReader`] shares the underlying connection,
+    /// so no new sign-in happens. Use this to pass read-only access to
+    /// components that should not be able to create or update items.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use corteq_onepassword::OnePassword;
+    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
+    /// let writer = OnePassword::from_env()?.write().await?;
+    ///
+    /// // Hand read-only access to another component
+    /// let reader = writer.as_reader();
+    /// // reader.secret(...) works, but reader.create_item(...) won't compile
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn as_reader(&self) -> OnePasswordReader {
+        self.reader.clone()
+    }
+
     /// Create a new item in a 1Password vault.
     ///
     /// # Arguments
@@ -928,5 +972,86 @@ mod tests {
         // Verify chaining works
         assert!(builder.integration_name.is_some());
         assert!(builder.integration_version.is_some());
+    }
+
+    // ==========================================================================
+    // Clone and as_reader() tests
+    // ==========================================================================
+
+    #[test]
+    fn test_reader_is_clone() {
+        fn assert_clone<T: Clone>() {}
+        assert_clone::<OnePasswordReader>();
+    }
+
+    #[test]
+    fn test_writer_is_clone() {
+        fn assert_clone<T: Clone>() {}
+        assert_clone::<OnePasswordWriter>();
+    }
+
+    #[test]
+    fn test_cloned_reader_is_send_sync() {
+        fn assert_send_sync<T: Send + Sync + Clone>() {}
+        assert_send_sync::<OnePasswordReader>();
+    }
+
+    #[test]
+    fn test_cloned_writer_is_send_sync() {
+        fn assert_send_sync<T: Send + Sync + Clone>() {}
+        assert_send_sync::<OnePasswordWriter>();
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_reader_clone_shares_session() {
+        let reader = reader_with_unknown_session();
+        let clone = reader.clone();
+
+        // Both should produce the same kind of error (same session)
+        let err1 = reader
+            .secret("op://vault/item/field")
+            .await
+            .expect_err("unknown session");
+        let err2 = clone
+            .secret("op://vault/item/field")
+            .await
+            .expect_err("unknown session");
+
+        assert!(matches!(err1, Error::SdkError { .. }));
+        assert!(matches!(err2, Error::SdkError { .. }));
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_writer_clone_shares_session() {
+        let writer = writer_with_unknown_session();
+        let clone = writer.clone();
+
+        let err1 = writer
+            .secret("op://vault/item/field")
+            .await
+            .expect_err("unknown session");
+        let err2 = clone
+            .secret("op://vault/item/field")
+            .await
+            .expect_err("unknown session");
+
+        assert!(matches!(err1, Error::SdkError { .. }));
+        assert!(matches!(err2, Error::SdkError { .. }));
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn test_writer_as_reader_returns_working_reader() {
+        let writer = writer_with_unknown_session();
+        let reader = writer.as_reader();
+
+        let err = reader
+            .secret("op://vault/item/field")
+            .await
+            .expect_err("unknown session");
+
+        assert!(matches!(err, Error::SdkError { .. }));
     }
 }
