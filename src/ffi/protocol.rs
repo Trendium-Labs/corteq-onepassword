@@ -49,6 +49,72 @@ pub(crate) fn to_zeroizing_json<T: Serialize>(
 }
 
 // ============================================================================
+// Parsing of responses that are secrets
+// ============================================================================
+
+/// Decode a response that is a single JSON string, such as a resolved secret.
+///
+/// `serde_json` unescapes strings through a temporary buffer that it frees
+/// without wiping. This decodes straight into one allocation, which is wiped on
+/// drop. Returns `None` if `json` is not exactly one string.
+pub(crate) fn decode_secret_json(json: &str) -> Option<Zeroizing<String>> {
+    let is_whitespace = |c: char| matches!(c, ' ' | '\t' | '\n' | '\r');
+    let body = json
+        .trim_matches(is_whitespace)
+        .strip_prefix('"')?
+        .strip_suffix('"')?;
+
+    // Unescaping never makes a string longer, so this does not regrow
+    let mut decoded = Zeroizing::new(String::with_capacity(body.len()));
+    let mut chars = body.chars();
+
+    while let Some(c) = chars.next() {
+        let c = match c {
+            '\\' => match chars.next()? {
+                '"' => '"',
+                '\\' => '\\',
+                '/' => '/',
+                'b' => '\u{8}',
+                'f' => '\u{c}',
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                'u' => decode_unicode_escape(&mut chars)?,
+                _ => return None,
+            },
+            '"' | '\0'..='\x1f' => return None,
+            other => other,
+        };
+        decoded.push(c);
+    }
+
+    Some(decoded)
+}
+
+/// Decode what follows `\u`, including the second half of a surrogate pair.
+fn decode_unicode_escape(chars: &mut std::str::Chars<'_>) -> Option<char> {
+    fn code_unit(chars: &mut std::str::Chars<'_>) -> Option<u32> {
+        (0..4).try_fold(0, |unit, _| Some(unit * 16 + chars.next()?.to_digit(16)?))
+    }
+
+    let first = code_unit(chars)?;
+    if !(0xD800..0xDC00).contains(&first) {
+        // A lone low surrogate is rejected here
+        return char::from_u32(first);
+    }
+
+    if chars.next()? != '\\' || chars.next()? != 'u' {
+        return None;
+    }
+    let second = code_unit(chars)?;
+    if !(0xDC00..0xE000).contains(&second) {
+        return None;
+    }
+
+    char::from_u32(0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00))
+}
+
+// ============================================================================
 // SDK Invocation Request Types
 // ============================================================================
 
@@ -299,6 +365,50 @@ mod tests {
 
         assert_eq!(json.as_str(), serde_json::to_string(&params).unwrap());
         assert_eq!(json.capacity(), json.len(), "the buffer must not regrow");
+    }
+
+    #[test]
+    fn test_decode_secret_json_matches_serde_json() {
+        let cases = [
+            r#""""#,
+            r#""plain é 🔑""#,
+            r#"" \" \\ \/ \b \f \n \r \t ""#,
+            r#""\u0000 \u00e9 \u00E9 \u20ac \ud83d\udd11""#,
+            " \t\r\n\"padded\" \n",
+        ];
+
+        for json in cases {
+            let expected: String = serde_json::from_str(json).unwrap();
+            let decoded = decode_secret_json(json).expect(json);
+            assert_eq!(decoded.as_str(), expected, "{json}");
+        }
+    }
+
+    #[test]
+    fn test_decode_secret_json_rejects_what_serde_json_rejects() {
+        let cases = [
+            "",
+            "\"",
+            "null",
+            "42",
+            r#"{"a":"b"}"#,
+            r#""unterminated"#,
+            r#""two" "strings""#,
+            r#""quote " inside""#,
+            r#""escaped end\""#,
+            r#""\x""#,
+            r#""\u12""#,
+            r#""\u+123""#,
+            r#""\ud83d""#,
+            r#""\ud83d\u0041""#,
+            r#""\udd11""#,
+            "\"raw\nnewline\"",
+        ];
+
+        for json in cases {
+            assert!(serde_json::from_str::<String>(json).is_err(), "{json:?}");
+            assert!(decode_secret_json(json).is_none(), "{json:?}");
+        }
     }
 
     #[test]
