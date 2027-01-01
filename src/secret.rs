@@ -7,6 +7,17 @@ use crate::error::{Error, Result};
 use secrecy::SecretString;
 use std::collections::HashMap;
 use std::fmt;
+use zeroize::Zeroizing;
+
+/// Take ownership of a secret without leaving a copy of it behind.
+///
+/// `SecretString::from(String)` shrinks a string that has spare capacity by
+/// reallocating it, which frees the original without wiping it. This copies
+/// exactly the secret and wipes the original, spare capacity included.
+pub(crate) fn into_secret(value: impl Into<String>) -> SecretString {
+    let value = Zeroizing::new(value.into());
+    SecretString::from(value.as_str())
+}
 
 /// Maximum length for a secret reference component (vault, item, section, field).
 /// Prevents memory exhaustion from extremely long references.
@@ -278,6 +289,14 @@ unsafe impl Sync for SecretMap {}
 mod tests {
     use super::*;
     use secrecy::ExposeSecret;
+
+    #[test]
+    fn test_into_secret_keeps_value_from_oversized_string() {
+        let mut value = String::with_capacity(256);
+        value.push_str("s3cret é");
+
+        assert_eq!(into_secret(value).expose_secret(), "s3cret é");
+    }
 
     #[test]
     fn test_parse_simple_reference() {

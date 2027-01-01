@@ -5,6 +5,114 @@
 
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, Zeroizing};
+
+// ============================================================================
+// Serialization of requests that carry secrets
+// ============================================================================
+
+/// Counts the bytes written to it and keeps none of them.
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Serialize to JSON that is wiped from memory when dropped.
+///
+/// `serde_json::to_string` grows its buffer as it writes, and every
+/// reallocation frees a partial copy of the plaintext that nothing can wipe
+/// afterwards. This measures the output first and allocates it once.
+pub(crate) fn to_zeroizing_json<T: Serialize>(
+    value: &T,
+) -> Result<Zeroizing<String>, serde_json::Error> {
+    let mut length = ByteCounter(0);
+    serde_json::to_writer(&mut length, value)?;
+
+    let mut buffer = Zeroizing::new(Vec::with_capacity(length.0));
+    serde_json::to_writer(&mut *buffer, value)?;
+
+    String::from_utf8(std::mem::take(&mut *buffer))
+        .map(Zeroizing::new)
+        .map_err(|e| {
+            // Unreachable: serde_json only writes UTF-8
+            e.into_bytes().zeroize();
+            serde::ser::Error::custom("serialized JSON is not UTF-8")
+        })
+}
+
+// ============================================================================
+// Parsing of responses that are secrets
+// ============================================================================
+
+/// Decode a response that is a single JSON string, such as a resolved secret.
+///
+/// `serde_json` unescapes strings through a temporary buffer that it frees
+/// without wiping. This decodes straight into one allocation, which is wiped on
+/// drop. Returns `None` if `json` is not exactly one string.
+pub(crate) fn decode_secret_json(json: &str) -> Option<Zeroizing<String>> {
+    let is_whitespace = |c: char| matches!(c, ' ' | '\t' | '\n' | '\r');
+    let body = json
+        .trim_matches(is_whitespace)
+        .strip_prefix('"')?
+        .strip_suffix('"')?;
+
+    // Unescaping never makes a string longer, so this does not regrow
+    let mut decoded = Zeroizing::new(String::with_capacity(body.len()));
+    let mut chars = body.chars();
+
+    while let Some(c) = chars.next() {
+        let c = match c {
+            '\\' => match chars.next()? {
+                '"' => '"',
+                '\\' => '\\',
+                '/' => '/',
+                'b' => '\u{8}',
+                'f' => '\u{c}',
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                'u' => decode_unicode_escape(&mut chars)?,
+                _ => return None,
+            },
+            '"' | '\0'..='\x1f' => return None,
+            other => other,
+        };
+        decoded.push(c);
+    }
+
+    Some(decoded)
+}
+
+/// Decode what follows `\u`, including the second half of a surrogate pair.
+fn decode_unicode_escape(chars: &mut std::str::Chars<'_>) -> Option<char> {
+    fn code_unit(chars: &mut std::str::Chars<'_>) -> Option<u32> {
+        (0..4).try_fold(0, |unit, _| Some(unit * 16 + chars.next()?.to_digit(16)?))
+    }
+
+    let first = code_unit(chars)?;
+    if !(0xD800..0xDC00).contains(&first) {
+        // A lone low surrogate is rejected here
+        return char::from_u32(first);
+    }
+
+    if chars.next()? != '\\' || chars.next()? != 'u' {
+        return None;
+    }
+    let second = code_unit(chars)?;
+    if !(0xDC00..0xE000).contains(&second) {
+        return None;
+    }
+
+    char::from_u32(0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00))
+}
 
 // ============================================================================
 // SDK Invocation Request Types
@@ -33,8 +141,10 @@ impl<P: Serialize> SdkInvocation<P> {
     }
 
     /// Serialize the invocation to a JSON string.
-    pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(self)
+    ///
+    /// The parameters may hold secrets, so the string is wiped on drop.
+    pub fn to_json(&self) -> Result<Zeroizing<String>, serde_json::Error> {
+        to_zeroizing_json(self)
     }
 }
 
@@ -233,6 +343,72 @@ mod tests {
             inv["parameters"]["parameters"]["secret_reference"],
             "op://test/test/test"
         );
+    }
+
+    #[test]
+    fn test_zeroizing_json_is_allocated_once() {
+        // Long enough to force several reallocations of a growing buffer,
+        // with characters that JSON escapes to more than one byte
+        let params = ItemPutParams {
+            vault_id: "vault-123".to_string(),
+            item_id: "item-456".to_string(),
+            title: None,
+            fields: vec![ItemFieldParam {
+                label: "private key".to_string(),
+                value: SecretString::from("line\n\"quoted\"\\\u{1}é".repeat(500)),
+                field_type: "CONCEALED".to_string(),
+                section_id: None,
+            }],
+        };
+
+        let json = to_zeroizing_json(&params).unwrap();
+
+        assert_eq!(json.as_str(), serde_json::to_string(&params).unwrap());
+        assert_eq!(json.capacity(), json.len(), "the buffer must not regrow");
+    }
+
+    #[test]
+    fn test_decode_secret_json_matches_serde_json() {
+        let cases = [
+            r#""""#,
+            r#""plain é 🔑""#,
+            r#"" \" \\ \/ \b \f \n \r \t ""#,
+            r#""\u0000 \u00e9 \u00E9 \u20ac \ud83d\udd11""#,
+            " \t\r\n\"padded\" \n",
+        ];
+
+        for json in cases {
+            let expected: String = serde_json::from_str(json).unwrap();
+            let decoded = decode_secret_json(json).expect(json);
+            assert_eq!(decoded.as_str(), expected, "{json}");
+        }
+    }
+
+    #[test]
+    fn test_decode_secret_json_rejects_what_serde_json_rejects() {
+        let cases = [
+            "",
+            "\"",
+            "null",
+            "42",
+            r#"{"a":"b"}"#,
+            r#""unterminated"#,
+            r#""two" "strings""#,
+            r#""quote " inside""#,
+            r#""escaped end\""#,
+            r#""\x""#,
+            r#""\u12""#,
+            r#""\u+123""#,
+            r#""\ud83d""#,
+            r#""\ud83d\u0041""#,
+            r#""\udd11""#,
+            "\"raw\nnewline\"",
+        ];
+
+        for json in cases {
+            assert!(serde_json::from_str::<String>(json).is_err(), "{json:?}");
+            assert!(decode_secret_json(json).is_none(), "{json:?}");
+        }
     }
 
     #[test]

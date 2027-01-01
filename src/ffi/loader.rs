@@ -256,8 +256,9 @@ impl NativeLibrary {
 
     /// Convert a RustBuffer to a String.
     ///
-    /// This consumes the buffer (it will be freed after reading).
-    fn rustbuffer_to_string(&self, buffer: RustBuffer) -> Option<String> {
+    /// This consumes the buffer: it is wiped, since a response may hold
+    /// secrets, and then freed. The caller has to wipe the returned string.
+    fn rustbuffer_to_string(&self, mut buffer: RustBuffer) -> Option<String> {
         if buffer.is_empty() {
             return None;
         }
@@ -266,7 +267,8 @@ impl NativeLibrary {
         let bytes = unsafe { buffer.as_slice() };
         let result = String::from_utf8_lossy(bytes).into_owned();
 
-        // Free the buffer
+        // SAFETY: The SDK handed this buffer over, and `bytes` is not used again
+        unsafe { buffer.wipe() };
         self.free_rustbuffer(buffer);
 
         Some(result)
