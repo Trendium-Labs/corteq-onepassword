@@ -131,11 +131,11 @@ impl NativeLibrary {
     /// # Safety
     ///
     /// This function loads a native library which is inherently unsafe.
-    /// The library must be the official 1Password SDK library verified
-    /// via SHA256 checksum during the build process.
+    /// The library must be the official 1Password SDK library. Nothing here
+    /// verifies it: whoever supplies the path vouches for the file.
     pub fn load(path: &Path) -> Result<Self> {
-        // SAFETY: We trust the library path from the build script which
-        // verified the SHA256 checksum.
+        // SAFETY: The path comes from the operator (environment variable or
+        // system path opt-in) or from this crate's own directories.
         let library = unsafe { Library::new(path) }.map_err(|e| Error::LibraryLoadError {
             message: format!("failed to load library at {}: {}", path.display(), e),
         })?;
@@ -452,8 +452,8 @@ impl NativeLibrary {
 ///
 /// This looks for the library in the following locations (in order):
 /// 1. Path specified by `ONEPASSWORD_LIB_PATH` environment variable
-/// 2. Bundled library in `src/libs/{platform}/`
-/// 3. Build output directory (`OUT_DIR/lib/`) for PyPI download fallback
+/// 2. Bundled library in `src/libs/{platform}/` (a checkout with Git LFS)
+/// 3. Build output directory (`OUT_DIR/lib/`), filled by the `download-sdk` feature
 /// 4. System library paths (`/usr/local/lib`, `/usr/lib`) - **only if
 ///    `ONEPASSWORD_ALLOW_SYSTEM_LIB=1` is set** (disabled by default for security)
 ///
@@ -506,11 +506,11 @@ pub(crate) fn find_library_path() -> Result<PathBuf> {
         .join("libs")
         .join(&platform_dir)
         .join(&lib_name);
-    if bundled_path.exists() {
+    if bundled_path.exists() && !is_lfs_pointer(&bundled_path) {
         return Ok(bundled_path);
     }
 
-    // Check the build output directory (for PyPI download fallback)
+    // Check the build output directory (filled by the `download-sdk` feature)
     let out_dir_lib = PathBuf::from(env!("OUT_DIR")).join("lib").join(&lib_name);
     if out_dir_lib.exists() {
         return Ok(out_dir_lib);
@@ -531,11 +531,22 @@ pub(crate) fn find_library_path() -> Result<PathBuf> {
 
     Err(Error::LibraryLoadError {
         message: format!(
-            "could not find {lib_name}. Set ONEPASSWORD_LIB_PATH to a custom path, \
-             rebuild the crate with bundled libraries, or set ONEPASSWORD_ALLOW_SYSTEM_LIB=1 \
-             to search system paths (not recommended for security reasons)."
+            "could not find {lib_name}. Set ONEPASSWORD_LIB_PATH to its path, or enable \
+             the `download-sdk` feature to fetch it from PyPI at build time."
         ),
     })
+}
+
+/// Whether `path` is a Git LFS pointer standing in for the library.
+fn is_lfs_pointer(path: &Path) -> bool {
+    use std::io::Read;
+
+    const HEADER: &[u8] = b"version https://git-lfs";
+    let mut start = [0u8; HEADER.len()];
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut start))
+        .is_ok()
+        && start == HEADER
 }
 
 /// Get the library filename for the current platform.
@@ -596,6 +607,19 @@ mod tests {
         let library = load_library().expect("should load library");
         // If we got here, all FFI symbols were resolved successfully
         assert!(Arc::strong_count(&library) >= 1);
+    }
+
+    #[test]
+    fn test_is_lfs_pointer() {
+        let dir = tempfile::tempdir().unwrap();
+        let pointer = dir.path().join("pointer");
+        std::fs::write(&pointer, "version https://git-lfs.github.com/spec/v1\n").unwrap();
+        let binary = dir.path().join("binary");
+        std::fs::write(&binary, [0x7f, b'E', b'L', b'F']).unwrap();
+
+        assert!(is_lfs_pointer(&pointer));
+        assert!(!is_lfs_pointer(&binary));
+        assert!(!is_lfs_pointer(&dir.path().join("missing")));
     }
 
     #[test]

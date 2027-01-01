@@ -23,7 +23,8 @@ cd corteq-onepassword
 cargo build
 ```
 
-The build script automatically downloads the 1Password SDK native library for your platform.
+The libraries in `src/libs/` are tracked with Git LFS. Run `git lfs pull` before testing,
+or build with `--features download-sdk`.
 
 ## Running Tests
 
@@ -84,6 +85,7 @@ cargo clippy --all-features
 | Feature    | Description                                        |
 | ---------- | -------------------------------------------------- |
 | `blocking` | Enables `connect_blocking()` for synchronous usage |
+| `download-sdk` | Downloads the native library from PyPI at build time |
 | `tracing`  | Enables tracing spans for observability            |
 
 Build with features:
@@ -113,10 +115,10 @@ cargo doc --open
 
 ### Build Fails: Library Download
 
-If the native library fails to download during build:
+This only applies with the `download-sdk` feature:
 
 1. Check your internet connection
-2. Verify the build script can access GitHub releases
+2. Verify the build can reach `pypi.org` and `files.pythonhosted.org`
 3. Check `build.rs` for the expected SDK version
 
 ### Tests Fail: Missing Token

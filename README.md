@@ -42,43 +42,54 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-corteq-onepassword = "0.3"
+corteq-onepassword = "0.4"
 ```
 
-## Installing from crates.io
+## The native library
 
-When you install this crate from crates.io, the native library is **not** included
-(due to crates.io's 10MB size limit). The library is automatically downloaded during
-`cargo build`:
+The crate loads 1Password's SDK Core library at runtime. The crates.io package does
+**not** include it (crates.io has a 10MB size limit), and by default `cargo build`
+does **not** download it. Supply it in one of two ways.
 
-1. **First build** - Downloads the library from PyPI (~15-18MB)
-2. **Subsequent builds** - Uses the cached library in your target directory
+### Runtime library path (default)
 
-### Requirements
+Put the library on the machine that runs your application and point to it:
 
-- Network access during first build to:
-  - `pypi.org` (package metadata)
-  - `files.pythonhosted.org` (library download)
+```bash
+export ONEPASSWORD_LIB_PATH="/path/to/libop_uniffi_core.so"  # .dylib on macOS
+```
 
-### Offline Builds
+The file must keep that name. The crate loads it as it is, without a checksum check,
+so get it from a source you trust and make sure only you can write to it.
 
-For environments without network access:
+To get it from 1Password's package on PyPI, with a checksum check:
 
-1. Download the library on a connected machine:
+```bash
+# Or: manylinux_2_32_aarch64, macosx_10_9_x86_64, macosx_11_0_arm64
+platform=manylinux_2_32_x86_64
+read -r url sha256 < <(curl -fsSL https://pypi.org/pypi/onepassword-sdk/0.5.0/json |
+  jq -r --arg p "$platform" '.urls[] | select(.filename | endswith("cp312-" + $p + ".whl")) | "\(.url) \(.digests.sha256)"')
+curl -fsSL -o sdk.whl "$url" &&
+  echo "$sha256  sdk.whl" | sha256sum -c - &&  # macOS: shasum -a 256 -c -
+  unzip -j sdk.whl '*libop_uniffi_core.*' -d onepassword-lib
+```
 
-   ```bash
-   # Download for your platform (example for Linux x86_64)
-   curl -L "https://pypi.org/pypi/onepassword-sdk/json" | \
-     jq -r '.urls[] | select(.filename | contains("manylinux")) | .url' | \
-     head -1 | xargs curl -L -o sdk.whl
-   unzip sdk.whl "onepassword/*.so" -d extracted/
-   ```
+### Download at build time (opt-in)
 
-2. Set the library path before building:
-   ```bash
-   export ONEPASSWORD_LIB_PATH="/path/to/libop_uniffi_core.so"
-   cargo build
-   ```
+```toml
+[dependencies]
+corteq-onepassword = { version = "0.4", features = ["download-sdk"] }
+```
+
+The build script then fetches the library from PyPI and checks its SHA256 checksum.
+It needs network access to `pypi.org` and `files.pythonhosted.org`. The library stays
+in your `target` directory, and the compiled binary looks for it at that path, so a
+binary you copy elsewhere still needs `ONEPASSWORD_LIB_PATH`.
+
+### Upgrading from 0.3
+
+0.3 downloaded the library during every build that did not have it. To keep that
+behavior, enable `download-sdk`.
 
 ## Authentication
 
@@ -169,12 +180,13 @@ tokio::join!(
 
 ## Feature Flags
 
+- `download-sdk` - Download the native library from PyPI at build time
 - `blocking` - Enable synchronous API via `connect_blocking()`
 - `tracing` - Enable tracing spans for observability
 
 ```toml
 [dependencies]
-corteq-onepassword = { version = "0.3", features = ["blocking"] }
+corteq-onepassword = { version = "0.4", features = ["blocking"] }
 ```
 
 ## Platform Support
@@ -191,13 +203,14 @@ corteq-onepassword = { version = "0.3", features = ["blocking"] }
 The macOS libraries of 1Password SDK 0.5.0 declare macOS 14.0 as their minimum
 version (SDK 0.3.2: macOS 11.3).
 
-## Build Process
+## Library Lookup
 
-The build script looks for the 1Password SDK native library in this order:
+At runtime the crate looks for the native library in this order:
 
-1. **`ONEPASSWORD_LIB_PATH`** - Custom path via environment variable
-2. **Bundled libraries** - Pre-downloaded in `src/libs/{platform}/`
-3. **PyPI download** - Automatic download at build time (requires network)
+1. **`ONEPASSWORD_LIB_PATH`** - Path set by environment variable
+2. **Bundled libraries** - `src/libs/{platform}/` in a checkout with Git LFS
+3. **Build output directory** - Filled by the `download-sdk` feature
+4. **`/usr/local/lib`, `/usr/lib`** - Only with `ONEPASSWORD_ALLOW_SYSTEM_LIB=1`
 
 ### Bundled Libraries (Git LFS)
 
@@ -233,36 +246,13 @@ To update the bundled libraries (e.g., for a new SDK version):
 
 This script fetches all 4 platform libraries from PyPI with SHA256 verification.
 
-### PyPI Fallback
-
-If bundled libraries are not found, the build script downloads from PyPI:
-
-1. Fetches metadata from PyPI's JSON API
-2. Downloads the appropriate wheel for your target platform
-3. Verifies the SHA256 checksum
-4. Extracts the native library
-
-### Network Requirements
-
-When downloading from PyPI, network access is required to:
-
-- `pypi.org` - Package metadata and checksums
-- `files.pythonhosted.org` - Library downloads
-
-### Custom Library Path
-
-For custom library locations:
-
-```bash
-export ONEPASSWORD_LIB_PATH="/path/to/libop_uniffi_core.so"
-```
-
 ## Security
 
 - Tokens wrapped in `SecretString` and zeroized on drop
 - Secrets never appear in logs or error messages
 - Debug implementations redact sensitive data
-- Native library verified via SHA256 checksum at build time
+- No network access at build time unless you enable `download-sdk`, which checks the
+  download against PyPI's SHA256 checksum
 
 ## Error Handling
 
@@ -337,30 +327,17 @@ This error occurs when the native library cannot be located at runtime.
 
 **Solutions:**
 
-1. **Rebuild the crate** - The build script downloads the library automatically:
-
-   ```bash
-   cargo clean && cargo build
-   ```
-
-2. **Check network access** - The build script needs to reach PyPI:
-
-   ```bash
-   curl -I https://pypi.org/pypi/onepassword-sdk/json
-   ```
-
-3. **Set custom path** - If you have the library elsewhere:
-   ```bash
-   export ONEPASSWORD_LIB_PATH="/path/to/libop_uniffi_core.so"
-   ```
+1. **Set the path** - Point `ONEPASSWORD_LIB_PATH` at the library, see
+   [The native library](#the-native-library)
+2. **Or download it at build time** - Enable the `download-sdk` feature
 
 ### Build Script Download Failed
 
-If the automatic download fails during build:
+This only applies with `download-sdk`.
 
-1. Check your network connection
-2. Check if PyPI is accessible: `curl https://pypi.org`
-3. Try setting `ONEPASSWORD_SKIP_DOWNLOAD=1` and provide the library manually via `ONEPASSWORD_LIB_PATH`
+1. Check if PyPI is accessible: `curl -I https://pypi.org/pypi/onepassword-sdk/json`
+2. If the build cannot reach it, set `ONEPASSWORD_SKIP_DOWNLOAD=1` and provide the
+   library at runtime via `ONEPASSWORD_LIB_PATH`
 
 ## License
 

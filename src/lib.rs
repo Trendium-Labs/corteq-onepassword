@@ -172,6 +172,7 @@
 //!
 //! ## Feature Flags
 //!
+//! - `download-sdk` - Download the native library from PyPI at build time
 //! - `blocking` - Enable synchronous API via [`OnePasswordBuilder::read_blocking()`]
 //!   and [`OnePasswordBuilder::write_blocking()`]
 //! - `tracing` - Enable tracing spans for observability
@@ -183,7 +184,14 @@
 //! - **Tokens** are wrapped in [`SecretString`] and zeroized on drop
 //! - **Secrets** are never logged or included in error messages
 //! - **Debug** implementations redact sensitive data
-//! - **Native library** is verified via SHA256 checksum at build time
+//! - **Native library** is downloaded only if you opt in, and then checked
+//!   against PyPI's SHA256 checksum
+//!
+//! ## The Native Library
+//!
+//! The crate loads 1Password's SDK Core library at runtime. Set
+//! `ONEPASSWORD_LIB_PATH` to its path, or enable the `download-sdk` feature to
+//! have the build script fetch it from PyPI.
 //!
 //! ## Platform Support
 //!

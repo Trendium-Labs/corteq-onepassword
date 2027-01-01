@@ -122,7 +122,9 @@ First add the crate to your dependencies.
 
 ```toml
 [dependencies]
-corteq-onepassword = "0.3"
+# download-sdk fetches the native library at build time. Leave it out to supply
+# the library yourself through ONEPASSWORD_LIB_PATH.
+corteq-onepassword = { version = "0.4", features = ["download-sdk"] }
 sqlx = { version = "0.8", features = ["runtime-tokio", "postgres"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde = { version = "1", features = ["derive"] }
